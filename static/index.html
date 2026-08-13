@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAM 3D Body Measurement Engine | AI Anthropometrics</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/index.css">
+  <script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>
+  <!-- Three.js & OrbitControls for Interactive 3D Model View (Rotate & Zoom) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+  <div class="bg-glow"></div>
+  
+  <header class="header">
+    <div class="header-container">
+      <div class="logo">
+        <div class="logo-icon">
+          <i data-lucide="scan-line"></i>
+        </div>
+        <div class="logo-text">
+          <span class="brand-title">SAM 3D Body</span>
+          <span class="brand-badge">AI Anthropometrics</span>
+        </div>
+      </div>
+      <div class="status-pill" id="statusPill">
+        <span class="pulse-dot"></span>
+        <span id="statusText">AI Models Ready (CPU Mode)</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-content">
+    <div class="hero-section">
+      <h1 class="hero-title">Precision 3D Human Body Sizing</h1>
+      <p class="hero-subtitle">Upload a photo or video to reconstruct dense 3D mesh vertices and extract real-world centimeter measurements powered by Meta SAM 3D & Microsoft MoGe.</p>
+    </div>
+
+    <!-- Mode Selector Tabs -->
+    <div class="tab-container">
+      <button class="tab-btn active" id="tabPhoto" onclick="switchMode('photo')">
+        <i data-lucide="camera"></i> Photo Measurement
+      </button>
+      <button class="tab-btn" id="tabVideo" onclick="switchMode('video')">
+        <i data-lucide="video"></i> Video Sequence (Kalman Filter)
+      </button>
+    </div>
+
+    <div class="grid-layout">
+      <!-- Upload Card -->
+      <div class="glass-card upload-card">
+        <div class="card-header">
+          <h2><i data-lucide="upload-cloud"></i> Input Source</h2>
+          <span class="hint-badge" id="inputHint">JPG, PNG, WebP Supported</span>
+        </div>
+        
+        <div class="dropzone" id="dropzone">
+          <input type="file" id="fileInput" accept="image/*" onchange="handleFileSelect(event)">
+          <div class="dropzone-content" id="dropzoneContent">
+            <div class="upload-icon-ring">
+              <i data-lucide="image-plus" id="uploadIcon"></i>
+            </div>
+            <h3>Drag & Drop File Here</h3>
+            <p>or click to browse your computer</p>
+          </div>
+          <div class="preview-container hidden" id="previewContainer">
+            <img id="filePreviewImg" class="preview-img hidden" alt="Uploaded Preview">
+            <video id="filePreviewVideo" class="preview-video hidden" controls></video>
+            <button class="btn-clear" onclick="clearFile(event)">
+              <i data-lucide="x"></i> Clear Selection
+            </button>
+          </div>
+        </div>
+
+        <button class="btn-primary" id="btnAnalyze" onclick="runAnalysis()" disabled>
+          <i data-lucide="sparkles"></i> Run 3D Mesh & Measurement Engine
+        </button>
+
+        <!-- Loader with 0-100% Percentage Progress Bar -->
+        <div class="loader-overlay hidden" id="loader">
+          <div class="progress-circle-box">
+            <span class="progress-percent" id="progressPercent">0%</span>
+          </div>
+          <div class="progress-bar-track">
+            <div class="progress-bar-fill" id="progressBarFill" style="width: 0%;"></div>
+          </div>
+          <h3 id="loaderStatus">Initializing AI Models...</h3>
+          <p id="loaderSub">Extracting 10,475 3D Vertices & MoGe Depth Scale</p>
+        </div>
+      </div>
+
+      <!-- Results Card -->
+      <div class="glass-card results-card">
+        <div class="card-header">
+          <h2><i data-lucide="ruler"></i> Extracted Measurements</h2>
+          <button class="btn-secondary" onclick="exportData()" id="btnExport" disabled>
+            <i data-lucide="download"></i> Export Report
+          </button>
+        </div>
+
+        <div class="empty-state" id="emptyState">
+          <div class="empty-icon">
+            <i data-lucide="body"></i>
+          </div>
+          <h3>No Measurements Extracted Yet</h3>
+          <p>Upload a clear front-facing photo or video and click "Run 3D Mesh Engine" to view centimeter body measurements.</p>
+        </div>
+
+        <div class="results-content hidden" id="resultsContent">
+          <!-- Interactive 3D Mesh Viewer -->
+          <div class="render-box" id="renderBox">
+            <div class="render-header">
+              <span class="render-badge"><i data-lucide="box"></i> 3D Mesh Interactive Viewer</span>
+              <div class="viewer-controls-toolbar">
+                <button class="btn-tool" onclick="zoomIn3D()" title="Zoom In (+)"><i data-lucide="zoom-in"></i></button>
+                <button class="btn-tool" onclick="zoomOut3D()" title="Zoom Out (-)"><i data-lucide="zoom-out"></i></button>
+                <button class="btn-tool" onclick="resetCamera3D()" title="Reset Camera View"><i data-lucide="rotate-ccw"></i></button>
+                <button class="btn-tool" id="btnWireframe" onclick="toggleWireframe3D()" title="Toggle Wireframe"><i data-lucide="grid"></i></button>
+              </div>
+            </div>
+            <div class="webgl-container">
+              <canvas id="webglCanvas"></canvas>
+            </div>
+          </div>
+
+          <!-- Measurement Cards Grid -->
+          <div class="metrics-grid">
+            <div class="metric-card metric-primary">
+              <div class="metric-icon"><i data-lucide="move-vertical"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Total Height</span>
+                <span class="metric-value" id="mHeight">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="shirt"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Chest Circumference</span>
+                <span class="metric-value" id="mChest">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="disc"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Waist Circumference</span>
+                <span class="metric-value" id="mWaist">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="circle-dot"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Hip Circumference</span>
+                <span class="metric-value" id="mHips">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="arrow-left-right"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Shoulder Width</span>
+                <span class="metric-value" id="mShoulders">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="scissors"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Inseam Length</span>
+                <span class="metric-value" id="mInseam">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="biceps"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Arm Length</span>
+                <span class="metric-value" id="mArm">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="circle"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Ankle Circumference</span>
+                <span class="metric-value" id="mAnkle">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="footprints"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Foot Length</span>
+                <span class="metric-value" id="mFootLength">0.0 <small>cm</small></span>
+              </div>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="ruler"></i></div>
+              <div class="metric-data">
+                <span class="metric-label">Foot Width</span>
+                <span class="metric-value" id="mFootWidth">0.0 <small>cm</small></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/static/app.js"></script>
+  <script>lucide.createIcons();</script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+# Python & Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+
+# AI Model Checkpoints & Large Binary Assets (>50MB)
+*.ckpt
+*.pt
+*.pth
+*.pkl
+*.npz
+*.bin
+*.onnx
+*.zip
+*.tar
+*.gz
+yolov8n.pt
+FLAME2023.zip
+checkpoints/
+models/
+assets/
+sam-3d-body/checkpoints/
+sam-3d-body/models/
+MHR/assets/
+MHR/mhr_model.pt
+
+# Generated Outputs & Temporary Files
+static/outputs/*
+!static/outputs/.gitkeep
+*.jpg
+*.jpeg
+*.png
+*.mp4
+*.avi
+*.mov
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.cache/
