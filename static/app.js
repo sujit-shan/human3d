@@ -137,9 +137,9 @@ async function runAnalysis() {
 
   const endpoint = currentMode === 'photo' ? '/api/measure/photo' : '/api/measure/video';
 
-  // Add 60-second timeout
+  // Add 180-second timeout for CPU processing
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 60000);
+  const timeoutId = setTimeout(() => controller.abort(), 180000);
 
   try {
     const response = await fetch(endpoint, {

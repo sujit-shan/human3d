@@ -151,12 +151,7 @@ async def measure_photo(file: UploadFile = File(...)):
     if img_bgr is None:
         raise HTTPException(status_code=400, detail="Could not read uploaded image file.")
 
-    # Downscale to 256px for fast CPU execution
-    from measure_body import resize_input_fast
-    img_bgr = resize_input_fast(img_bgr, max_dim=256)
-    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-    
-    # 1. Detect human bounding boxes using YOLOv8
+    # 1. Detect human bounding box using YOLOv8
     boxes = detect_human_bbox_yolo(img_bgr)
     if len(boxes) == 0:
         return JSONResponse(status_code=200, content={
@@ -164,11 +159,28 @@ async def measure_photo(file: UploadFile = File(...)):
             "message": "No human body detected in the uploaded image. Please upload a clear photo of a person."
         })
     
-    # 2. Run SAM 3D Body Inference
+    # Crop to person bounding box (+15% padding) for 4x faster CPU processing
+    box = boxes[0]
+    h_orig, w_orig = img_bgr.shape[:2]
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    x1 = max(0, int(box[0] - 0.15 * bw))
+    y1 = max(0, int(box[1] - 0.15 * bh))
+    x2 = min(w_orig, int(box[2] + 0.15 * bw))
+    y2 = min(h_orig, int(box[3] + 0.15 * bh))
+    
+    crop_bgr = img_bgr[y1:y2, x1:x2]
+    if crop_bgr.size == 0:
+        crop_bgr = img_bgr
+
+    from measure_body import resize_input_fast
+    crop_bgr = resize_input_fast(crop_bgr, max_dim=256)
+    crop_rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
+    
+    # 2. Run SAM 3D Body Inference on human subject crop
     t0 = time.time()
-    print(f"Starting inference on {img_bgr.shape[1]}x{img_bgr.shape[0]} image...")
+    print(f"Starting inference on cropped human ({crop_bgr.shape[1]}x{crop_bgr.shape[0]})...")
     with torch.inference_mode():
-        outputs = active_estimator.process_one_image(img_rgb, bboxes=boxes, inference_type="body")
+        outputs = active_estimator.process_one_image(crop_rgb, inference_type="body")
     print(f"Inference completed in {time.time() - t0:.1f}s")
     
     if len(outputs) == 0 or "pred_vertices" not in outputs[0]:
@@ -191,12 +203,12 @@ async def measure_photo(file: UploadFile = File(...)):
     preview_path = os.path.join(OUTPUT_DIR, preview_filename)
     
     try:
-        rend_img = visualize_sample_together(img_bgr, outputs, active_estimator.faces)
+        rend_img = visualize_sample_together(crop_bgr, outputs, active_estimator.faces)
         cv2.imwrite(preview_path, rend_img.astype(np.uint8))
         preview_url = f"/static/outputs/{preview_filename}"
     except Exception as e:
         print("Visualization rendering fallback warning:", e)
-        cv2.imwrite(preview_path, img_bgr)
+        cv2.imwrite(preview_path, crop_bgr)
         preview_url = f"/static/outputs/{preview_filename}"
 
     return JSONResponse(content={

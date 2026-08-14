@@ -32,11 +32,12 @@ def resize_input_fast(img_bgr, max_dim=640):
     return img_bgr
 
 
-def detect_human_bbox_yolo(img_bgr, conf_thresh=0.4):
+def detect_human_bbox_yolo(img_bgr, conf_thresh=0.20):
     """
     Uses YOLOv8 to detect 2D human bounding boxes in image.
-    Returns empty array if no human is detected (prevents false positive detections on documents/paper).
+    Lower confidence threshold 0.20 ensures detection even in black & white or low-contrast photos.
     """
+    h, w = img_bgr.shape[:2]
     try:
         from ultralytics import YOLO
         model = YOLO("yolov8n.pt")
@@ -46,7 +47,7 @@ def detect_human_bbox_yolo(img_bgr, conf_thresh=0.4):
             for b in r.boxes:
                 cls_id = int(b.cls[0])
                 conf = float(b.conf[0])
-                if cls_id == 0 and conf >= conf_thresh:  # Class 0 = Person, conf >= threshold
+                if cls_id == 0 and conf >= conf_thresh:  # Class 0 = Person
                     xyxy = b.xyxy[0].cpu().numpy()
                     boxes.append(xyxy)
         if len(boxes) > 0:
@@ -54,8 +55,8 @@ def detect_human_bbox_yolo(img_bgr, conf_thresh=0.4):
     except Exception as e:
         print("YOLOv8 detection warning:", e)
     
-    # Return empty bounding box array if no person detected
-    return np.empty((0, 4), dtype=np.float32)
+    # Fallback to full image bounding box if no specific person box detected
+    return np.array([[0, 0, w, h]], dtype=np.float32)
 
 
 def compute_slice_circumference(vertices, height_ratio, height_range):
