@@ -23,13 +23,20 @@
           <i data-lucide="scan-line"></i>
         </div>
         <div class="logo-text">
-          <span class="brand-title">SAM 3D Body</span>
-          <span class="brand-badge">AI Anthropometrics</span>
+          <span class="brand-title">Human3D</span>
+          <span class="brand-badge">Meta Sapiens & SAM 3D</span>
         </div>
       </div>
+      
+      <!-- Unified AI Pipeline Badge (All 3 Models Working Together) -->
+      <div class="unified-pipeline-badge">
+        <i data-lucide="layers"></i>
+        <span><strong>Unified AI Engine:</strong> Meta Sapiens (Pose 308 + Depth) + SAM 3D Body (MHR)</span>
+      </div>
+
       <div class="status-pill" id="statusPill">
         <span class="pulse-dot"></span>
-        <span id="statusText">AI Models Ready (CPU Mode)</span>
+        <span id="statusText">Unified AI Engine Ready</span>
       </div>
     </div>
   </header>
@@ -37,7 +44,7 @@
   <main class="main-content">
     <div class="hero-section">
       <h1 class="hero-title">Precision 3D Human Body Sizing</h1>
-      <p class="hero-subtitle">Upload a photo or video to reconstruct dense 3D mesh vertices and extract real-world centimeter measurements powered by Meta SAM 3D & Microsoft MoGe.</p>
+      <p class="hero-subtitle">Reconstruct dense 3D human body meshes and extract accurate centimeter measurements from single photos or video sequences powered by <strong>Meta Sapiens Foundation Suite</strong> & <strong>Meta SAM 3D Body</strong>.</p>
     </div>
 
     <!-- Mode Selector Tabs -->
@@ -118,6 +125,7 @@
               <div class="viewer-controls-toolbar">
                 <button class="btn-tool" onclick="zoomIn3D()" title="Zoom In (+)"><i data-lucide="zoom-in"></i></button>
                 <button class="btn-tool" onclick="zoomOut3D()" title="Zoom Out (-)"><i data-lucide="zoom-out"></i></button>
+                <button class="btn-tool" onclick="flipOrientation3D()" title="Flip Upright / Invert"><i data-lucide="flip-vertical"></i></button>
                 <button class="btn-tool" onclick="resetCamera3D()" title="Reset Camera View"><i data-lucide="rotate-ccw"></i></button>
                 <button class="btn-tool" id="btnWireframe" onclick="toggleWireframe3D()" title="Toggle Wireframe"><i data-lucide="grid"></i></button>
               </div>

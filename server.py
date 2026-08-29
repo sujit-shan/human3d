@@ -27,8 +27,9 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from sam_3d_body import load_sam_3d_body, SAM3DBodyEstimator
 from tools.vis_utils import visualize_sample_together
 from measure_body import extract_body_measurements, detect_human_bbox_yolo, process_video_measurements
+from sapiens import load_sapiens_estimator, extract_sapiens_body_measurements, process_sapiens_video_measurements
 
-app = FastAPI(title="SAM 3D Body Measurement API", version="1.0.0")
+app = FastAPI(title="Human3D Body Measurement API (SAM 3D Body & Meta Sapiens)", version="1.0.0")
 
 # Enable CORS for web clients
 app.add_middleware(
@@ -51,30 +52,33 @@ import threading
 estimator = None
 estimator_loading = False
 device = "cuda" if torch.cuda.is_available() else "cpu"
-model_type = "mhr"
+model_type = "sapiens"  # Meta Sapiens by default
 
 def _load_model_in_background():
     global estimator, estimator_loading, model_type
     if estimator is not None or estimator_loading:
         return
     estimator_loading = True
-    print(f"Loading SAM 3D Body Estimator on device: {device} (model_type: {model_type})...")
-    ckpt_path = os.path.join(BASE_DIR, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "model.ckpt")
-    mhr_path = os.path.join(BASE_DIR, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "assets", "mhr_model.pt")
+    print(f"Loading Human3D Estimator on device: {device} (model_type: {model_type})...")
     
-    if not os.path.exists(ckpt_path):
-        ckpt_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/model.ckpt"
-        mhr_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt"
-
     try:
-        model, model_cfg = load_sam_3d_body(checkpoint_path=ckpt_path, mhr_path=mhr_path, device=device, model_type=model_type)
-        model_cfg.defrost()
-        model_cfg.MODEL.IMAGE_SIZE = [256, 256]
-        model_cfg.freeze()
-        estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=model_cfg)
-        print("SAM 3D Body Estimator Ready!")
+        if model_type == "sapiens":
+            estimator = load_sapiens_estimator(device=device)
+            print("Meta Sapiens Foundation Estimator Ready!")
+        else:
+            ckpt_path = os.path.join(BASE_DIR, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "model.ckpt")
+            mhr_path = os.path.join(BASE_DIR, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "assets", "mhr_model.pt")
+            if not os.path.exists(ckpt_path):
+                ckpt_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/model.ckpt"
+                mhr_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt"
+            model, model_cfg = load_sam_3d_body(checkpoint_path=ckpt_path, mhr_path=mhr_path, device=device, model_type=model_type)
+            model_cfg.defrost()
+            model_cfg.MODEL.IMAGE_SIZE = [256, 256]
+            model_cfg.freeze()
+            estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=model_cfg)
+            print("SAM 3D Body Estimator Ready!")
     except Exception as e:
-        print("Error loading SAM 3D Body Estimator:", e)
+        print(f"Error loading {model_type} Estimator:", e)
     finally:
         estimator_loading = False
 
@@ -98,7 +102,7 @@ def health_check():
         "device": device,
         "model_loaded": estimator is not None,
         "model_loading": estimator_loading,
-        "model_type": model_type
+        "engine": "Unified Meta Sapiens (Pose 308 + Depth) + SAM 3D Body (MHR)"
     }
 
 @app.post("/api/switch-model")
@@ -106,28 +110,26 @@ def switch_model(model_type_param: str = Form(...)):
     global estimator, model_type
     requested_type = model_type_param.lower().strip()
     
-    ckpt_path = os.path.join(BASE_DIR, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "model.ckpt")
-    mhr_path = os.path.join(BASE_DIR, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "assets", "mhr_model.pt")
-    
-    if not os.path.exists(ckpt_path):
-        ckpt_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/model.ckpt"
-        mhr_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt"
-
     try:
-        model, model_cfg = load_sam_3d_body(checkpoint_path=ckpt_path, mhr_path=mhr_path, device=device, model_type=requested_type)
-        model_cfg.defrost()
-        model_cfg.MODEL.IMAGE_SIZE = [256, 256]
-        model_cfg.freeze()
-        estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=model_cfg)
-        model_type = requested_type
+        if requested_type == "sapiens":
+            estimator = load_sapiens_estimator(device=device)
+            model_type = "sapiens"
+        else:
+            ckpt_path = os.path.join(BASE_DIR, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "model.ckpt")
+            mhr_path = os.path.join(BASE_DIR, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "assets", "mhr_model.pt")
+            if not os.path.exists(ckpt_path):
+                ckpt_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/model.ckpt"
+                mhr_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt"
+            model, model_cfg = load_sam_3d_body(checkpoint_path=ckpt_path, mhr_path=mhr_path, device=device, model_type=requested_type)
+            model_cfg.defrost()
+            model_cfg.MODEL.IMAGE_SIZE = [256, 256]
+            model_cfg.freeze()
+            estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=model_cfg)
+            model_type = requested_type
     except Exception as e:
-        print(f"Error loading model_type '{requested_type}': {e}. Falling back to 'mhr'...")
-        model, model_cfg = load_sam_3d_body(checkpoint_path=ckpt_path, mhr_path=mhr_path, device=device, model_type="mhr")
-        model_cfg.defrost()
-        model_cfg.MODEL.IMAGE_SIZE = [256, 256]
-        model_cfg.freeze()
-        estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=model_cfg)
-        model_type = "mhr"
+        print(f"Error loading model_type '{requested_type}': {e}. Falling back to 'sapiens'...")
+        estimator = load_sapiens_estimator(device=device)
+        model_type = "sapiens"
     
     return {"status": "success", "model_type": model_type}
 
@@ -176,11 +178,14 @@ async def measure_photo(file: UploadFile = File(...)):
     crop_bgr = resize_input_fast(crop_bgr, max_dim=256)
     crop_rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
     
-    # 2. Run SAM 3D Body Inference on human subject crop
+    # 2. Run Inference on human subject crop
     t0 = time.time()
-    print(f"Starting inference on cropped human ({crop_bgr.shape[1]}x{crop_bgr.shape[0]})...")
+    print(f"Starting inference on cropped human ({crop_bgr.shape[1]}x{crop_bgr.shape[0]}) using {model_type}...")
     with torch.inference_mode():
-        outputs = active_estimator.process_one_image(crop_rgb, inference_type="body")
+        if model_type == "sapiens":
+            outputs = active_estimator.process_one_image(crop_bgr)
+        else:
+            outputs = active_estimator.process_one_image(crop_rgb, inference_type="body")
     print(f"Inference completed in {time.time() - t0:.1f}s")
     
     if len(outputs) == 0 or "pred_vertices" not in outputs[0]:
@@ -191,7 +196,10 @@ async def measure_photo(file: UploadFile = File(...)):
 
     # 3. Extract Measurements
     verts = outputs[0]["pred_vertices"]
-    measurements = extract_body_measurements(verts)
+    if model_type == "sapiens":
+        measurements = extract_sapiens_body_measurements(verts)
+    else:
+        measurements = extract_body_measurements(verts)
     measurements = {k: round(float(v), 1) for k, v in measurements.items()}
 
     # 4. Extract 3D Mesh Data (Vertices & Faces) for Interactive WebGL Three.js Renderer
@@ -203,8 +211,11 @@ async def measure_photo(file: UploadFile = File(...)):
     preview_path = os.path.join(OUTPUT_DIR, preview_filename)
     
     try:
-        rend_img = visualize_sample_together(crop_bgr, outputs, active_estimator.faces)
-        cv2.imwrite(preview_path, rend_img.astype(np.uint8))
+        if model_type != "sapiens" and hasattr(active_estimator, "faces"):
+            rend_img = visualize_sample_together(crop_bgr, outputs, active_estimator.faces)
+            cv2.imwrite(preview_path, rend_img.astype(np.uint8))
+        else:
+            cv2.imwrite(preview_path, crop_bgr)
         preview_url = f"/static/outputs/{preview_filename}"
     except Exception as e:
         print("Visualization rendering fallback warning:", e)
@@ -213,6 +224,7 @@ async def measure_photo(file: UploadFile = File(...)):
 
     return JSONResponse(content={
         "success": True,
+        "model_type": model_type,
         "measurements": measurements,
         "mesh_3d": {
             "vertices": mesh_verts,
@@ -236,7 +248,10 @@ async def measure_video(file: UploadFile = File(...)):
     with open(temp_video_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    measurements, last_verts = process_video_measurements(temp_video_path, active_estimator, max_frames=30)
+    if model_type == "sapiens":
+        measurements, last_verts = process_sapiens_video_measurements(temp_video_path, active_estimator, max_frames=30)
+    else:
+        measurements, last_verts = process_video_measurements(temp_video_path, active_estimator, max_frames=30)
     
     if not measurements:
         return JSONResponse(status_code=200, content={
@@ -245,10 +260,11 @@ async def measure_video(file: UploadFile = File(...)):
         })
 
     mesh_verts = np.round(last_verts.astype(np.float32), 4).tolist() if last_verts is not None else []
-    mesh_faces = estimator.faces.tolist() if hasattr(estimator, "faces") and estimator.faces is not None else []
+    mesh_faces = active_estimator.faces.tolist() if hasattr(active_estimator, "faces") and active_estimator.faces is not None else []
 
     return {
         "success": True,
+        "model_type": model_type,
         "measurements": measurements,
         "mesh_3d": {
             "vertices": mesh_verts,

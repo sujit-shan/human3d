@@ -25,6 +25,30 @@ function switchMode(mode) {
   clearFile();
 }
 
+// Backend Health Check
+async function checkHealth() {
+  const statusText = document.getElementById('statusText');
+  if (!statusText) return;
+  try {
+    const res = await fetch('/api/health');
+    const data = await res.json();
+    if (data.status === 'healthy') {
+      if (data.model_loaded) {
+        statusText.textContent = 'Unified AI Engine Ready';
+      } else {
+        statusText.textContent = 'Initializing Unified Models...';
+      }
+    }
+  } catch (err) {
+    statusText.textContent = 'Connecting to Backend...';
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  checkHealth();
+  setInterval(checkHealth, 8000);
+});
+
 // Drag & Drop
 const dropzone = document.getElementById('dropzone');
 
@@ -105,30 +129,29 @@ async function runAnalysis() {
   progressBarFill.style.width = '0%';
 
   const stages = [
-    { pct: 10, text: 'Preprocessing Image...', sub: 'Resizing & YOLOv8 Human Detection' },
-    { pct: 25, text: 'Extracting DINOv3 Features...', sub: 'Vision Transformer Forward Pass (CPU)' },
-    { pct: 50, text: 'Running SAM 3D Body Decoder...', sub: '3D Pose & Shape Recovery (this is the slow step)' },
-    { pct: 70, text: 'Computing 3D Mesh Vertices...', sub: 'MHR Rig — 10,475 Vertices' },
-    { pct: 85, text: 'Extracting Body Measurements...', sub: 'Convex Hull Slicing & Circumferences' },
-    { pct: 93, text: 'Finalizing Results...', sub: 'Rendering 3D Mesh Overlay' },
+    { pct: 15, text: 'Preprocessing Human Subject...', sub: 'YOLOv8 Detection & High-Res Crop' },
+    { pct: 40, text: 'SAM 3D Body Parametric Reconstruction...', sub: 'Extracting 18,439 3D Mesh Vertices & MHR Rig' },
+    { pct: 65, text: 'Meta Sapiens Foundation Estimation...', sub: 'Extracting 308 Whole-Body Subpixel Keypoints' },
+    { pct: 85, text: 'Computing ISO 7250 Anthropometrics...', sub: 'Torso, Waist & Limb Convex Slicing' },
+    { pct: 95, text: 'Rendering 3D Interactive WebGL Mesh...', sub: 'Generating 3D Avatar & Metric Sizing' },
   ];
   let stageIdx = 0;
 
-  // Fast progress: reaches ~93% over ~20 seconds
+  let elapsedSeconds = 0;
   const progressInterval = setInterval(() => {
+    elapsedSeconds++;
     if (currentProgress < 93) {
-      const increment = currentProgress < 30 ? 6 : currentProgress < 70 ? 4 : 2;
+      const increment = currentProgress < 30 ? 5 : currentProgress < 70 ? 3 : 1;
       currentProgress = Math.min(currentProgress + increment, 93);
       
       progressPercent.textContent = `${Math.round(currentProgress)}%`;
       progressBarFill.style.width = `${currentProgress}%`;
 
-      // Update stage text
       while (stageIdx < stages.length - 1 && currentProgress >= stages[stageIdx + 1].pct) {
         stageIdx++;
       }
       loaderStatus.textContent = stages[stageIdx].text;
-      loaderSub.textContent = stages[stageIdx].sub;
+      loaderSub.textContent = `${stages[stageIdx].sub} (${elapsedSeconds}s)`;
     }
   }, 1000);
 
@@ -137,9 +160,9 @@ async function runAnalysis() {
 
   const endpoint = currentMode === 'photo' ? '/api/measure/photo' : '/api/measure/video';
 
-  // Add 180-second timeout for CPU processing
+  // 6-minute timeout for CPU deep model inference
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 180000);
+  const timeoutId = setTimeout(() => controller.abort(), 360000);
 
   try {
     const response = await fetch(endpoint, {
@@ -164,7 +187,7 @@ async function runAnalysis() {
     progressPercent.textContent = '100%';
     progressBarFill.style.width = '100%';
     loaderStatus.textContent = '✅ 3D Body Sizing Complete!';
-    loaderSub.textContent = 'All measurements extracted successfully';
+    loaderSub.textContent = `All measurements extracted in ${elapsedSeconds}s`;
 
     setTimeout(() => {
       loader.classList.add('hidden');
@@ -177,7 +200,7 @@ async function runAnalysis() {
     clearTimeout(timeoutId);
     console.error(err);
     if (err.name === 'AbortError') {
-      alert('Request timed out after 2 minutes. The model may be too slow on CPU. Try a smaller image or check server logs.');
+      alert('Request timed out. Please try a smaller image crop or check server logs.');
     } else {
       alert('Server Error: Failed to process file. Ensure backend is running.');
     }
@@ -271,12 +294,12 @@ function render3DMesh(vertices, faces) {
 
   const geometry = new THREE.BufferGeometry();
   
-  // Flatten vertices
+  // Flatten vertices with standard Three.js Upright Orientation (Head UP, Feet DOWN)
   const flatVerts = new Float32Array(vertices.length * 3);
   for (let i = 0; i < vertices.length; i++) {
     flatVerts[i * 3] = vertices[i][0];
-    flatVerts[i * 3 + 1] = -vertices[i][1]; // Invert Y for standard 3D coordinate system
-    flatVerts[i * 3 + 2] = -vertices[i][2];
+    flatVerts[i * 3 + 1] = -vertices[i][1]; // Invert Y so head is at +Y (top) and feet at -Y (bottom)
+    flatVerts[i * 3 + 2] = -vertices[i][2]; // Face camera
   }
   geometry.setAttribute('position', new THREE.BufferAttribute(flatVerts, 3));
 
@@ -327,6 +350,17 @@ function resetCamera3D() {
   }
 }
 
+function flipOrientation3D() {
+  if (bodyMesh3D && bodyMesh3D.geometry) {
+    const pos = bodyMesh3D.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      pos.setY(i, -pos.getY(i));
+    }
+    pos.needsUpdate = true;
+    bodyMesh3D.geometry.computeVertexNormals();
+  }
+}
+
 function toggleWireframe3D() {
   isWireframe = !isWireframe;
   const btn = document.getElementById('btnWireframe');
@@ -350,6 +384,7 @@ function displayResults(data) {
   if (data.mesh_3d && data.mesh_3d.vertices) {
     render3DMesh(data.mesh_3d.vertices, data.mesh_3d.faces);
   }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 
   const m = data.measurements;
   animateValue('mHeight', m['Height (cm)']);

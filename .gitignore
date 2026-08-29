@@ -9,6 +9,7 @@ venv/
 # AI Model Checkpoints & Large Binary Assets (>50MB)
 *.ckpt
 *.pt
+*.pt2
 *.pth
 *.pkl
 *.npz
@@ -17,6 +18,8 @@ venv/
 *.zip
 *.tar
 *.gz
+*.tmp
+*.ply
 yolov8n.pt
 FLAME2023.zip
 checkpoints/
@@ -26,6 +29,9 @@ sam-3d-body/checkpoints/
 sam-3d-body/models/
 MHR/assets/
 MHR/mhr_model.pt
+sapiens_models/
+shapy/
+shapy-master/
 
 # Generated Outputs & Temporary Files
 static/outputs/*

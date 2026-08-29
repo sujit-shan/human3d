@@ -92,6 +92,32 @@ body {
   text-transform: uppercase;
 }
 
+.unified-pipeline-badge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(16px);
+  padding: 8px 20px;
+  border-radius: 9999px;
+  border: 1px solid rgba(0, 242, 254, 0.4);
+  box-shadow: 0 4px 20px rgba(0, 242, 254, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  font-size: 0.88rem;
+  font-family: 'Inter', sans-serif;
+  color: #e2e8f0;
+}
+
+.unified-pipeline-badge i {
+  color: var(--accent-cyan);
+  width: 18px;
+  height: 18px;
+}
+
+.unified-pipeline-badge strong {
+  color: var(--accent-cyan);
+  font-weight: 600;
+}
+
 .status-pill {
   display: flex;
   align-items: center;

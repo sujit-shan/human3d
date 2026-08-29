@@ -198,47 +198,69 @@ def process_video_measurements(video_path, estimator, max_frames=30):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="3D Body Measurement Extractor")
     parser.add_argument("--input", type=str, required=True, help="Path to input photo (.jpg/.png) or video (.mp4/.avi)")
+    parser.add_argument("--model", type=str, default="sapiens", choices=["sapiens", "mhr", "smplx"], help="Model engine: sapiens (Meta Sapiens), mhr (SAM 3D Body MHR), smplx (SAM 3D Body SMPL-X)")
     parser.add_argument("--device", type=str, default="cpu", help="Device (cpu or cuda)")
     args = parser.parse_args()
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    ckpt_path = os.path.join(base_dir, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "model.ckpt")
-    mhr_path = os.path.join(base_dir, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "assets", "mhr_model.pt")
+    
+    if args.model == "sapiens":
+        from sapiens import load_sapiens_estimator, extract_sapiens_body_measurements, process_sapiens_video_measurements
+        print(f"Loading Meta Sapiens Foundation Estimator on {args.device}...")
+        estimator = load_sapiens_estimator(device=args.device)
+    else:
+        ckpt_path = os.path.join(base_dir, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "model.ckpt")
+        mhr_path = os.path.join(base_dir, "sam-3d-body", "checkpoints", "sam-3d-body-dinov3", "assets", "mhr_model.pt")
 
-    if not os.path.exists(ckpt_path):
-        ckpt_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/model.ckpt"
-        mhr_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt"
+        if not os.path.exists(ckpt_path):
+            ckpt_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/model.ckpt"
+            mhr_path = "./sam-3d-body/checkpoints/sam-3d-body-dinov3/assets/mhr_model.pt"
 
-    print("Loading SAM 3D Body Estimator...")
-    model, model_cfg = load_sam_3d_body(checkpoint_path=ckpt_path, mhr_path=mhr_path, device=args.device)
-    model_cfg.defrost()
-    model_cfg.MODEL.IMAGE_SIZE = [256, 256]
-    model_cfg.freeze()
-    estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=model_cfg)
+        model, model_cfg = load_sam_3d_body(checkpoint_path=ckpt_path, device=args.device, mhr_path=mhr_path, model_type=args.model)
+        model_cfg.defrost()
+        model_cfg.MODEL.IMAGE_SIZE = [256, 256]
+        model_cfg.freeze()
+        estimator = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=model_cfg)
 
     ext = os.path.splitext(args.input)[1].lower()
-    if ext in [".mp4", ".avi", ".mov", ".mkv"]:
-        measurements, _ = process_video_measurements(args.input, estimator)
-    else:
-        img_bgr = cv2.imread(args.input)
-        if img_bgr is None:
-            print(f"Error: Unable to open image file '{args.input}'")
-            sys.exit(1)
-            
-        img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-        boxes = detect_human_bbox_yolo(img_bgr)
-        outputs = estimator.process_one_image(img_rgb, bboxes=boxes)
-        
-        if len(outputs) > 0 and "pred_vertices" in outputs[0]:
-            verts = outputs[0]["pred_vertices"]
-            measurements = extract_body_measurements(verts)
+    try:
+        if ext in [".mp4", ".avi", ".mov", ".mkv"]:
+            if args.model == "sapiens":
+                measurements, _ = process_sapiens_video_measurements(args.input, estimator)
+            else:
+                measurements, _ = process_video_measurements(args.input, estimator)
         else:
-            print("No human detected in image.")
-            measurements = {}
+            img_bgr = cv2.imread(args.input)
+            if img_bgr is None:
+                print(f"Error: Unable to open image file '{args.input}'")
+                sys.exit(1)
+                
+            img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+            boxes = detect_human_bbox_yolo(img_bgr)
+            
+            if args.model == "sapiens":
+                outputs = estimator.process_one_image(img_bgr, bboxes=boxes)
+                if len(outputs) > 0 and "pred_vertices" in outputs[0]:
+                    verts = outputs[0]["pred_vertices"]
+                    measurements = extract_sapiens_body_measurements(verts)
+                else:
+                    print("No human detected in image.")
+                    measurements = {}
+            else:
+                outputs = estimator.process_one_image(img_rgb, bboxes=boxes)
+                if len(outputs) > 0 and "pred_vertices" in outputs[0]:
+                    verts = outputs[0]["pred_vertices"]
+                    measurements = extract_body_measurements(verts)
+                else:
+                    print("No human detected in image.")
+                    measurements = {}
 
-    print("\n==========================================")
-    print("   MAXIMUM ACCURACY 3D BODY MEASUREMENTS  ")
-    print("==========================================")
-    for k, v in measurements.items():
-        print(f"  {k:30s}: {v} cm")
-    print("==========================================\n")
+        print("\n==========================================")
+        print(f"   HUMAN3D MEASUREMENTS [{args.model.upper()}]  ")
+        print("==========================================")
+        for k, v in measurements.items():
+            print(f"  {k:30s}: {v}")
+        print("==========================================\n")
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
