@@ -9,11 +9,10 @@
 In conventional computer vision, estimating a person's exact physical dimensions from a standard 2D image is notoriously difficult due to **monocular scale ambiguity** (inability to distinguish a tall person standing far away from a short person standing close to the camera), variations in clothing, diverse camera angles, and body occlusions. 
 
 Human3D solves these challenges by combining state-of-the-art foundation models:
-1. **Meta Sapiens Foundation Suite**: Pretrained on 300 million in-the-wild human images, providing whole-body 3D pose (up to 308 keypoints), metric human depth, surface normals, and 28-part anatomical segmentation.
-2. **Meta SAM 3D Body & DINOv3**: Direct visual perception transformer for dense 3D parametric human mesh reconstruction.
-3. **MHR (Momentum Human Rig) & SMPL-X**: Standardized anatomical human topologies providing **10,475 exact 3D vertices** and **54 joints**.
-4. **Microsoft MoGe**: Monocular metric geometry and camera FOV grounding.
-5. **YOLOv8 & PyKalman**: Real-time subject detection and multi-frame video temporal smoothing.
+1. **Meta SAM 3D Body & DINOv3**: Direct visual perception transformer for dense 3D parametric human mesh reconstruction.
+2. **MHR (Momentum Human Rig) & SMPL-X**: Standardized anatomical human topologies providing **10,475 exact 3D vertices** and **54 joints**.
+3. **Microsoft MoGe**: Monocular metric geometry and camera FOV grounding.
+4. **YOLOv8 & PyKalman**: Real-time subject detection and multi-frame video temporal smoothing.
 
 The system extracts **10 physical body measurements in centimeters** (Height, Chest, Waist, Hips, Shoulders, Inseam, Arm Length, Ankle, Foot Length, and Foot Width) and renders the reconstructed 3D mesh inside an interactive WebGL 3D viewer (with 360° rotation, wireframe toggle, and zoom).
 
@@ -25,9 +24,6 @@ The table below summarizes every AI model, parametric topology, and computer vis
 
 | Model / Technology | Category | Developer | Backbone / Architecture | Checkpoint / Asset Size | Primary Role & Function in Project |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Meta Sapiens (Pose)** | Foundation Human Pose | Meta AI Research (ECCV 2024) | Vision Transformer (ViT-0.3B/0.6B) | `sapiens_pose.pt2` (**~1.25 GB**) | Extracts 308 detailed human keypoints (Goliath format) covering whole-body skeletal joints, facial landmarks, hands, and feet. |
-| **Meta Sapiens (Depth)** | Foundation Human Depth | Meta AI Research (2024) | High-Res Depth Transformer (1024x1024) | `sapiens_depth.pt2` (**~1.22 GB**) | Predicts high-resolution human-specific metric depth maps to prevent scale ambiguity and enable accurate 3D contour slicing. |
-| **Meta Sapiens (Seg)** | Anatomical Segmentation | Meta AI Research (2024) | Semantic Body Part ViT | `sapiens_seg.pt2` (**~1.29 GB**) | Categorizes the human body into **28 distinct anatomical classes** (Torso, Upper/Lower Clothing, Thighs, Calves, Feet, Arms, Hands, Head) for targeted circumference isolation. |
 | **SAM 3D Body** | 3D Foundation Model | Meta AI Research (2025) | DINOv3 (Self-Supervised Vision Transformer) | `model.ckpt` (**2.11 GB**) | Predicts dense 3D human mesh vertices, global root orientation, body pose, hand articulations, and facial expressions from 2D images. |
 | **MHR (Momentum Human Rig)** | Parametric Rig / Mesh | Meta AI Research | Linear Blend Skinning (LBS) with Anatomical Constraints | `mhr_model.pt` (**696 MB**) | High-fidelity parametric human body model that decouples body identity shape ($\beta$), pose ($\theta$), and facial expressions while enforcing physiological joint limits. |
 | **SMPL-X** | Parametric Body Topology | Max Planck Institute (MPI) | Skinned Multi-Person Linear Model with Hands & Face | `SMPLX_NEUTRAL.pkl`<br>`SMPLX_MALE.pkl`<br>`SMPLX_FEMALE.pkl` (**~544 MB** each) | Industry-standard parametric human body topology providing **10,475 exact 3D vertices** and **54 joints** for precise surface modeling. |
@@ -39,12 +35,6 @@ The table below summarizes every AI model, parametric topology, and computer vis
 ---
 
 ## 🔍 3. How Each Model Works
-
-### 🌟 Meta Sapiens Foundation Suite (Meta AI Research)
-**Meta Sapiens** is a family of high-resolution foundation models natively trained on 300 million in-the-wild human images. Sapiens models process images at $1024 \times 1024$ native resolution:
-- **Sapiens-Pose**: Produces 308 whole-body keypoints with extreme sub-pixel precision across anatomical joints, feet, and hands.
-- **Sapiens-Depth**: Produces high-resolution metric depth maps specifically calibrated for human geometries.
-- **Sapiens-Seg**: Produces 28-class human body part masks, isolating upper clothing, lower clothing, torso, limbs, and footwear for precise anatomical slicing.
 
 ### 🤖 SAM 3D Body (Meta AI Research)
 **SAM 3D Body** is built upon Meta's DINOv3 self-supervised Vision Transformer. When an image or cropped subject is passed to SAM 3D Body, the DINOv3 backbone extracts high-level semantic and spatial features from the pixels. The transformer decoder then predicts 3D human joint rotations, camera coordinate translations, and parametric mesh deformation parameters.

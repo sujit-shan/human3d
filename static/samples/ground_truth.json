@@ -1,0 +1,63 @@
+{
+  "description": "Validation sample images and ground-truth measurements for testing the Human3D Body Measurement Engine",
+  "samples": [
+    {
+      "id": "sample1",
+      "filename": "sample_subject1_female.png",
+      "relative_url": "/static/samples/sample_subject1_female.png",
+      "local_path": "c:/Users/Sujit S/Downloads/models_smplx_v1_1/static/samples/sample_subject1_female.png",
+      "source": "Amazon BodyM Dataset (Test-A)",
+      "subject_id": "-JtWlHEvrLPWagPaAhm0eQ_UKMSg8By1yoe-SkdrKSs",
+      "gender": "Female",
+      "known_height_cm": 161.4,
+      "measurements_cm": {
+        "height": 161.4,
+        "chest_circumference": 97.7,
+        "waist_circumference": 80.6,
+        "hip_circumference": 98.1,
+        "shoulder_width": 34.7,
+        "inseam_leg_length": 72.1,
+        "arm_length": 46.2,
+        "ankle_circumference": 22.7
+      }
+    },
+    {
+      "id": "sample2",
+      "filename": "sample_subject2_male.png",
+      "relative_url": "/static/samples/sample_subject2_male.png",
+      "local_path": "c:/Users/Sujit S/Downloads/models_smplx_v1_1/static/samples/sample_subject2_male.png",
+      "source": "Amazon BodyM Dataset (Test-A)",
+      "subject_id": "1T9SoRhbCpQ0zXf4Le6WjwTOPdfnmEDebvWaECZg_HM",
+      "gender": "Male",
+      "known_height_cm": 172.6,
+      "measurements_cm": {
+        "height": 172.6,
+        "chest_circumference": 107.3,
+        "waist_circumference": 90.2,
+        "hip_circumference": 103.8,
+        "shoulder_width": 38.4,
+        "inseam_leg_length": 77.1,
+        "arm_length": 48.2,
+        "ankle_circumference": 25.5
+      }
+    },
+    {
+      "id": "sample3",
+      "filename": "sample_subject3_rgb.jpg",
+      "relative_url": "/static/samples/sample_subject3_rgb.jpg",
+      "local_path": "c:/Users/Sujit S/Downloads/models_smplx_v1_1/static/samples/sample_subject3_rgb.jpg",
+      "source": "Meta SAM 3D Body Real-World Test Sample",
+      "gender": "Male",
+      "known_height_cm": 173.0,
+      "measurements_cm": {
+        "height": 173.0,
+        "chest_circumference": 88.0,
+        "waist_circumference": 77.0,
+        "hip_circumference": 98.5,
+        "shoulder_width": 43.0,
+        "inseam_leg_length": 66.0,
+        "ankle_circumference": 22.5
+      }
+    }
+  ]
+}

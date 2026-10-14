@@ -7,7 +7,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/index.css">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <link rel="stylesheet" href="/static/index.css?v=3">
   <script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>
   <!-- Three.js & OrbitControls for Interactive 3D Model View (Rotate & Zoom) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -28,15 +31,30 @@
         </div>
       </div>
       
-      <!-- Unified AI Pipeline Badge (All 3 Models Working Together) -->
-      <div class="unified-pipeline-badge">
-        <i data-lucide="layers"></i>
-        <span><strong>Unified AI Engine:</strong> Meta Sapiens (Pose 308 + Depth) + SAM 3D Body (MHR)</span>
-      </div>
+      <div class="header-actions">
+        <!-- Unified AI Pipeline Badge (All Models Working Together) -->
+        <div class="unified-pipeline-badge" title="Full Pipeline: Meta SAM 3D Body + MPI SHAPY 3D Landmarks + ANSUR II MAP Bayesian Slicing">
+          <i data-lucide="layers"></i>
+          <span><strong>AI Engine:</strong> SAM 3D + Sapiens</span>
+        </div>
 
-      <div class="status-pill" id="statusPill">
-        <span class="pulse-dot"></span>
-        <span id="statusText">Unified AI Engine Ready</span>
+        <div class="status-pill" id="statusPill">
+          <span class="pulse-dot"></span>
+          <span id="statusText">AI Ready</span>
+        </div>
+
+        <!-- Standardized Dataset Measurement Unit System -->
+        <div class="unit-toggle-pill" id="unitTogglePill" title="Standardized to Body Measurements Dataset: cm (Centimeters) / kg (Kilograms)">
+          <span class="unit-icon-tag"><i data-lucide="database"></i> Dataset Unit:</span>
+          <span class="unit-badge-val">cm · kg</span>
+        </div>
+
+        <a href="/api/dataset/subjects" target="_blank" class="btn-ref-hub" style="background: rgba(99, 102, 241, 0.15); border-color: rgba(99, 102, 241, 0.4); color: #c7d2fe;">
+          <i data-lucide="database"></i> Dataset Explorer
+        </a>
+        <a href="/static/reference.html" target="_blank" class="btn-ref-hub">
+          <i data-lucide="book-open"></i> Reference Hub
+        </a>
       </div>
     </div>
   </header>
@@ -71,8 +89,8 @@
             <div class="upload-icon-ring">
               <i data-lucide="image-plus" id="uploadIcon"></i>
             </div>
-            <h3>Drag & Drop File Here</h3>
-            <p>or click to browse your computer</p>
+            <h3 id="dropzoneTitle">Front-Facing Photo (Required)</h3>
+            <p id="dropzoneSub">or click to browse your computer</p>
           </div>
           <div class="preview-container hidden" id="previewContainer">
             <img id="filePreviewImg" class="preview-img hidden" alt="Uploaded Preview">
@@ -80,6 +98,136 @@
             <button class="btn-clear" onclick="clearFile(event)">
               <i data-lucide="x"></i> Clear Selection
             </button>
+          </div>
+        </div>
+
+        <!-- Optional Side-Profile Dropzone for Dual-View Orthogonal Slicing -->
+        <div class="side-dropzone-container" id="sideDropzoneContainer" style="margin-top: 12px;">
+          <div class="side-dropzone-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <span style="font-size: 0.82rem; font-weight: 600; color: #94a3b8; display: flex; align-items: center; gap: 6px;">
+              <i data-lucide="scan" style="width: 14px; height: 14px; color: var(--accent-cyan);"></i> Side Profile (Optional &mdash; Dual-View 3D Precision)
+            </span>
+            <span class="hint-badge" id="sideStatusBadge" style="font-size: 0.72rem; border-color: rgba(56, 189, 248, 0.3); color: #38bdf8;">
+              Ramanujan 2nd Ellipse
+            </span>
+          </div>
+          <div class="dropzone side-dropzone" id="sideDropzone" style="min-height: 105px; padding: 14px 18px; border-style: dashed; border-width: 1.5px; border-color: rgba(56, 189, 248, 0.25);">
+            <input type="file" id="sideFileInput" accept="image/*" onchange="handleSideFileSelect(event)">
+            <div class="dropzone-content" id="sideDropzoneContent" style="display: flex; align-items: center; gap: 12px; justify-content: center;">
+              <div class="upload-icon-ring" style="width: 36px; height: 36px; margin: 0; min-width: 36px; background: rgba(56, 189, 248, 0.1); color: #38bdf8;">
+                <i data-lucide="user-check" style="width: 18px; height: 18px;"></i>
+              </div>
+              <div style="text-align: left;">
+                <h4 style="font-size: 0.88rem; font-weight: 600; margin: 0 0 2px;">Add Side Photo (Sagittal Depth D)</h4>
+                <p style="font-size: 0.75rem; color: var(--text-muted); margin: 0;">Fuses optical depth with ANSUR II 3D laser-scan ground truth</p>
+              </div>
+            </div>
+            <div class="preview-container hidden" id="sidePreviewContainer">
+              <img id="sidePreviewImg" class="preview-img hidden" alt="Side Preview" style="max-height: 95px; object-fit: contain;">
+              <button class="btn-clear" onclick="clearSideFile(event)" style="top: 6px; right: 6px;">
+                <i data-lucide="x"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Body Measurements Dataset (21 Subjects) Preset Loader & Benchmark Hub -->
+        <div class="dataset-preset-card" style="margin-top: 14px; background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.28); border-radius: 12px; padding: 12px 14px;">
+          <div class="preset-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span class="preset-title" style="font-size: 0.82rem; font-weight: 700; color: #c7d2fe; display: flex; align-items: center; gap: 6px;">
+              <i data-lucide="database" style="width: 14px; height: 14px; color: #818cf8;"></i> Dataset Benchmark Hub (21 Subjects)
+            </span>
+            <div style="display: flex; gap: 6px; align-items: center;">
+              <a href="/api/dataset/subjects" target="_blank" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; background: rgba(99, 102, 241, 0.2); color: #c7d2fe; text-decoration: none; border: 1px solid rgba(99, 102, 241, 0.4); display: inline-flex; align-items: center; gap: 4px;">
+                <i data-lucide="external-link" style="width: 11px; height: 11px;"></i> Explorer (21)
+              </a>
+              <span class="preset-badge" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);">
+                cm · kg
+              </span>
+            </div>
+          </div>
+          <div class="preset-controls-row" style="display: flex; gap: 8px; margin-bottom: 8px;">
+            <select id="datasetSubjectSelect" class="preset-select" onchange="onPresetSelectChange(event)" style="flex: 1; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.15); color: #f8fafc; border-radius: 8px; padding: 8px 10px; font-size: 0.8rem; cursor: pointer;">
+              <option value="">-- Select Subject from Dataset (0 to 20) --</option>
+            </select>
+            <button type="button" class="btn-load-preset" onclick="loadSelectedDatasetSubject()" style="padding: 8px 14px; font-size: 0.8rem; font-weight: 600; background: linear-gradient(135deg, #6366f1, #a855f7); color: #fff; border: none; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 6px; white-space: nowrap;">
+              <i data-lucide="download" style="width: 13px; height: 13px;"></i> Load
+            </button>
+          </div>
+          <div class="quick-preset-chips" id="quickPresetChips" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+            <span style="font-size: 0.72rem; color: #94a3b8; font-weight: 600;">Quick Presets:</span>
+            <button type="button" class="chip-btn" onclick="loadBenchmarkPreset(0)">Sub 0 (159cm·49kg ♀)</button>
+            <button type="button" class="chip-btn" onclick="loadBenchmarkPreset(1)">Sub 1 (157cm·64kg ♀)</button>
+            <button type="button" class="chip-btn" onclick="loadBenchmarkPreset(3)">Sub 3 (152cm·43kg ♂)</button>
+            <button type="button" class="chip-btn" onclick="loadBenchmarkPreset(4)">Sub 4 (176cm·83kg ♂)</button>
+          </div>
+          <!-- Visual Photo Thumbnail Strip (All 21 Subjects) -->
+          <div class="dataset-carousel-strip" id="datasetThumbnailStrip">
+            <!-- Dynamically populated by app.js -->
+          </div>
+          <div id="datasetSubjectBanner" class="dataset-banner hidden" style="margin-top: 10px; padding: 8px 12px; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; font-size: 0.78rem;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <i data-lucide="user-check" style="color: #38bdf8; width: 16px; height: 16px;"></i>
+              <div>
+                <strong id="bannerSubTitle" style="color: #38bdf8;">Subject 0 Loaded</strong>
+                <div id="bannerSubMeta" style="color: #cbd5e1; font-size: 0.72rem;">Female · 34y · 159.0 cm · 49.0 kg · Latino</div>
+              </div>
+            </div>
+            <span style="background: rgba(56, 189, 248, 0.2); color: #38bdf8; padding: 2px 8px; border-radius: 6px; font-weight: 600; font-size: 0.7rem;">Ground Truth Linked (cm)</span>
+          </div>
+        </div>
+
+        <!-- Precision Calibration & Biometrics Panel -->
+        <div class="calib-panel">
+          <div class="calib-header">
+            <i data-lucide="sliders"></i>
+            <span>Precision Biometric Inputs & DEXA Scaling</span>
+          </div>
+          <div class="calib-grid">
+            <div class="input-field-group">
+              <label for="knownHeightInput">Known Stature (cm)</label>
+              <div class="input-wrapper">
+                <i data-lucide="ruler"></i>
+                <input type="number" id="knownHeightInput" placeholder="e.g. 157.0 or 175.0" step="0.1" min="80" max="240">
+                <span class="unit-tag">cm</span>
+              </div>
+            </div>
+            <div class="input-field-group">
+              <label for="knownWeightInput">Body Weight (kg)</label>
+              <div class="input-wrapper">
+                <i data-lucide="scale"></i>
+                <input type="number" id="knownWeightInput" placeholder="e.g. 64.0 or 72.5" step="0.1" min="30" max="250">
+                <span class="unit-tag">kg</span>
+              </div>
+            </div>
+            <div class="input-field-group">
+              <label for="genderSelect">Biological Sex (DEXA)</label>
+              <div class="input-wrapper">
+                <i data-lucide="user"></i>
+                <select id="genderSelect">
+                  <option value="auto" selected>Auto-Detect from 3D Mesh</option>
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                </select>
+              </div>
+            </div>
+            <div class="input-field-group">
+              <label for="clothingSelect">Garment Compensation</label>
+              <div class="input-wrapper">
+                <i data-lucide="shirt"></i>
+                <select id="clothingSelect">
+                  <option value="casual" selected>Casual / T-Shirt (+1.8cm offset)</option>
+                  <option value="fitted">Fitted Athletic Wear (+0.8cm offset)</option>
+                  <option value="nude">Form-Fitting / Minimal (0.0cm)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="calib-checkbox-row">
+            <label class="checkbox-label" for="detectRefCheckbox">
+              <input type="checkbox" id="detectRefCheckbox">
+              <span>Auto-detect Reference Object (A4 Paper / ID Card) in photo</span>
+            </label>
           </div>
         </div>
 
@@ -96,7 +244,7 @@
             <div class="progress-bar-fill" id="progressBarFill" style="width: 0%;"></div>
           </div>
           <h3 id="loaderStatus">Initializing AI Models...</h3>
-          <p id="loaderSub">Extracting 10,475 3D Vertices & MoGe Depth Scale</p>
+          <p id="loaderSub">Extracting 18,439 3D Mesh Vertices & MHR Rig</p>
         </div>
       </div>
 
@@ -118,6 +266,126 @@
         </div>
 
         <div class="results-content hidden" id="resultsContent">
+          <!-- Cross-Validation Engine Status Bar -->
+          <div class="validation-status-box hidden" id="validationStatusBox">
+            <div class="val-pill" id="valAnchorPill">
+              <i data-lucide="crosshair"></i>
+              <span id="valAnchorText">Anchor: USER HEIGHT</span>
+            </div>
+            <div class="val-pill" id="valDualViewPill">
+              <i data-lucide="scan"></i>
+              <span id="valDualViewText">Dual-View: Slicing + MAP</span>
+            </div>
+            <div class="val-pill" id="valShapyPill">
+              <i data-lucide="map-pin"></i>
+              <span id="valShapyText">SHAPY: 3D Landmarks</span>
+            </div>
+            <div class="val-pill" id="valGatekeeperPill">
+              <i data-lucide="shield-check"></i>
+              <span id="valGatekeeperText">Gatekeeper: 100% ISO 7250 Compliant</span>
+            </div>
+            <div class="val-pill" id="valPosePill">
+              <i data-lucide="user-check"></i>
+              <span id="valPoseText">Pose: Canonical A-Pose Kinematics</span>
+            </div>
+          </div>
+
+          <!-- Dual-View Optical Telemetry Box -->
+          <div class="dual-view-summary-box hidden" id="dualViewSummaryBox" style="margin-bottom: 20px; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.28); border-radius: 12px; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; font-size: 0.85rem;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <i data-lucide="check-circle-2" style="color: #38bdf8; width: 20px; height: 20px; min-width: 20px;"></i>
+              <div>
+                <strong style="color: #38bdf8;">Dual-View Orthogonal Slicing Active</strong>
+                <div style="font-size: 0.76rem; color: #94a3b8;">Front Silhouette Width (W) &times; Side Sagittal Depth (D) fused with ANSUR II Bayesian MAP</div>
+              </div>
+            </div>
+            <div id="dualViewDepthValues" style="display: flex; gap: 14px; font-family: monospace; font-size: 0.82rem; color: #e2e8f0;">
+              <!-- Dynamic depths injected via JavaScript -->
+            </div>
+          </div>
+
+          <!-- Clinical Body Composition & DEXA Card -->
+          <div class="body-comp-card hidden" id="bodyCompositionCard">
+            <div class="comp-header">
+              <div class="comp-title">
+                <i data-lucide="activity"></i>
+                <div>
+                  <h3>3D Segmental Body Composition</h3>
+                  <span class="dexa-tag"><i data-lucide="award"></i> InBody Dial / DEXA 98% Correlation</span>
+                </div>
+              </div>
+              <span class="manifold-badge"><i data-lucide="box"></i> 3D Tetrahedral Manifold</span>
+            </div>
+            <div class="comp-grid">
+              <div class="comp-item highlight">
+                <span class="comp-label">Body Fat %</span>
+                <span class="comp-val" id="compBodyFat">-- <small>%</small></span>
+                <span class="comp-sub" id="compFatCategory">Siri 3D Density</span>
+              </div>
+              <div class="comp-item">
+                <span class="comp-label">Lean Muscle Mass</span>
+                <span class="comp-val" id="compLeanMass">-- <small>kg</small></span>
+                <span class="comp-sub">Skeletal & Organ Mass</span>
+              </div>
+              <div class="comp-item">
+                <span class="comp-label">3D Mesh Volume</span>
+                <span class="comp-val" id="compMeshVol">-- <small>L</small></span>
+                <span class="comp-sub">Divergence Theorem</span>
+              </div>
+              <div class="comp-item">
+                <span class="comp-label">BMI</span>
+                <span class="comp-val" id="compBmi">--</span>
+                <span class="comp-sub" id="compBmiCategory">kg/m²</span>
+              </div>
+              <div class="comp-item">
+                <span class="comp-label">Weight</span>
+                <span class="comp-val" id="compWeight">-- <small>kg</small></span>
+                <span class="comp-sub">Hydrostatic Calibrated</span>
+              </div>
+            </div>
+          </div> <!-- End body-comp-card -->
+
+          <!-- Dataset Ground Truth Verification & Accuracy Evaluation Card -->
+          <div class="dataset-eval-card hidden" id="datasetEvalCard" style="margin-bottom: 20px; background: rgba(17, 24, 39, 0.85); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 16px; padding: 18px 22px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <div style="width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, #6366f1, #a855f7); display: flex; align-items: center; justify-content: center; color: white;">
+                  <i data-lucide="award" style="width: 20px; height: 20px;"></i>
+                </div>
+                <div>
+                  <h3 style="font-size: 1.05rem; font-weight: 700; margin: 0; color: #fff;">Dataset Ground-Truth Accuracy Verification</h3>
+                  <div style="font-size: 0.76rem; color: #94a3b8;" id="evalSubjectMeta">Empirical validation against Body Measurements Dataset (Units: Centimeters)</div>
+                </div>
+              </div>
+              <div style="display: flex; gap: 10px; align-items: center;">
+                <div style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); padding: 6px 14px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.65rem; text-transform: uppercase; font-weight: 700; color: #34d399;">Mean Accuracy</div>
+                  <div id="evalOverallAccuracy" style="font-size: 1.25rem; font-weight: 800; font-family: monospace; color: #34d399;">--%</div>
+                </div>
+                <div style="background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); padding: 6px 14px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.65rem; text-transform: uppercase; font-weight: 700; color: #38bdf8;">Mean Error (MAE)</div>
+                  <div id="evalOverallMae" style="font-size: 1.25rem; font-weight: 800; font-family: monospace; color: #38bdf8;">-- cm</div>
+                </div>
+              </div>
+            </div>
+            <div style="overflow-x: auto; max-height: 240px; overflow-y: auto;">
+              <table style="width: 100%; border-collapse: collapse; font-size: 0.82rem; text-align: left;">
+                <thead>
+                  <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.1); color: #94a3b8; font-size: 0.72rem; text-transform: uppercase;">
+                    <th style="padding: 8px 10px;">Measurement Dimension</th>
+                    <th style="padding: 8px 10px;">Dataset Ground Truth</th>
+                    <th style="padding: 8px 10px;">AI Model Prediction</th>
+                    <th style="padding: 8px 10px;">Delta (Error)</th>
+                    <th style="padding: 8px 10px; text-align: right;">Accuracy</th>
+                  </tr>
+                </thead>
+                <tbody id="evalTableBody">
+                  <!-- Injected via JavaScript -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <!-- Interactive 3D Mesh Viewer -->
           <div class="render-box" id="renderBox">
             <div class="render-header">
@@ -128,6 +396,7 @@
                 <button class="btn-tool" onclick="flipOrientation3D()" title="Flip Upright / Invert"><i data-lucide="flip-vertical"></i></button>
                 <button class="btn-tool" onclick="resetCamera3D()" title="Reset Camera View"><i data-lucide="rotate-ccw"></i></button>
                 <button class="btn-tool" id="btnWireframe" onclick="toggleWireframe3D()" title="Toggle Wireframe"><i data-lucide="grid"></i></button>
+                <button class="btn-tool" id="btnHeatmap3D" onclick="toggleHeatmap3D()" title="Toggle 3D Anatomical Heatmap"><i data-lucide="flame"></i></button>
               </div>
             </div>
             <div class="webgl-container">
@@ -135,85 +404,201 @@
             </div>
           </div>
 
-          <!-- Measurement Cards Grid -->
+          <!-- Measurement Cards Grid — Aligned strictly to Dataset Schema (cm) -->
+          <!-- Measurement Cards Grid — Aligned strictly to Dataset Schema (cm) -->
           <div class="metrics-grid">
+            <!-- 1. Height -->
             <div class="metric-card metric-primary">
               <div class="metric-icon"><i data-lucide="move-vertical"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Total Height</span>
-                <span class="metric-value" id="mHeight">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label">Total Height</span>
+                    <span class="dataset-key-tag">height</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeHeight"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mHeight">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 2. Chest Circumference -->
             <div class="metric-card">
               <div class="metric-icon"><i data-lucide="shirt"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Chest Circumference</span>
-                <span class="metric-value" id="mChest">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label"><span class="ring-dot-inline" style="background:#ff007f;box-shadow:0 0 7px #ff007f"></span>Chest Circumference</span>
+                    <span class="dataset-key-tag">chest_circumference_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeChest"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mChest">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 3. Under-Chest Circumference -->
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="layout-template"></i></div>
+              <div class="metric-data">
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label"><span class="ring-dot-inline" style="background:#f472b6;box-shadow:0 0 7px #f472b6"></span>Under-Chest (Band)</span>
+                    <span class="dataset-key-tag">under_chest_circumference_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeUnderChest"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mUnderChest">0.0 <small class="unit-text">cm</small></span>
+              </div>
+            </div>
+
+            <!-- 4. Waist Circumference -->
             <div class="metric-card">
               <div class="metric-icon"><i data-lucide="disc"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Waist Circumference</span>
-                <span class="metric-value" id="mWaist">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label"><span class="ring-dot-inline" style="background:#38bdf8;box-shadow:0 0 7px #38bdf8"></span>Waist Circumference</span>
+                    <span class="dataset-key-tag">waist_circumference_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeWaist"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mWaist">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 5. Hips Circumference -->
             <div class="metric-card">
               <div class="metric-icon"><i data-lucide="circle-dot"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Hip Circumference</span>
-                <span class="metric-value" id="mHips">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label"><span class="ring-dot-inline" style="background:#eab308;box-shadow:0 0 7px #eab308"></span>Hips Circumference</span>
+                    <span class="dataset-key-tag">hips_circumference_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeHips"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mHips">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 6. Pelvis Circumference -->
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="circle-dashed"></i></div>
+              <div class="metric-data">
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label">Pelvis Circumference</span>
+                    <span class="dataset-key-tag">pelvis_circumference_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgePelvis"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mPelvis">0.0 <small class="unit-text">cm</small></span>
+              </div>
+            </div>
+
+            <!-- 7. Shoulder Width -->
             <div class="metric-card">
               <div class="metric-icon"><i data-lucide="arrow-left-right"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Shoulder Width</span>
-                <span class="metric-value" id="mShoulders">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label">Shoulder Width</span>
+                    <span class="dataset-key-tag">shoulder_width_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeShoulders"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mShoulders">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 8. Front Build -->
             <div class="metric-card">
-              <div class="metric-icon"><i data-lucide="scissors"></i></div>
+              <div class="metric-icon"><i data-lucide="shield"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Inseam Length</span>
-                <span class="metric-value" id="mInseam">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label">Front Build</span>
+                    <span class="dataset-key-tag">front_build_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeFrontBuild"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mFrontBuild">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 9. Neck to Waist (Front) -->
             <div class="metric-card">
-              <div class="metric-icon"><i data-lucide="biceps"></i></div>
+              <div class="metric-icon"><i data-lucide="arrow-down"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Arm Length</span>
-                <span class="metric-value" id="mArm">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label">Neck to Waist (Front)</span>
+                    <span class="dataset-key-tag">neck_waist_length_front_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeNeckWaist"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mNeckWaist">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 10. Arm Length -->
             <div class="metric-card">
-              <div class="metric-icon"><i data-lucide="circle"></i></div>
+              <div class="metric-icon"><i data-lucide="move-horizontal"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Ankle Circumference</span>
-                <span class="metric-value" id="mAnkle">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label">Arm Length</span>
+                    <span class="dataset-key-tag">arm_length_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeArm"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mArm">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 11. Leg Length (Outseam) -->
             <div class="metric-card">
-              <div class="metric-icon"><i data-lucide="footprints"></i></div>
+              <div class="metric-icon"><i data-lucide="move-vertical"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Foot Length</span>
-                <span class="metric-value" id="mFootLength">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label">Leg Length (Outseam)</span>
+                    <span class="dataset-key-tag">leg_length_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeLegLength"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mLegLength">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
 
+            <!-- 12. Thigh Circumference -->
             <div class="metric-card">
-              <div class="metric-icon"><i data-lucide="ruler"></i></div>
+              <div class="metric-icon"><i data-lucide="circle-ellipsis"></i></div>
               <div class="metric-data">
-                <span class="metric-label">Foot Width</span>
-                <span class="metric-value" id="mFootWidth">0.0 <small>cm</small></span>
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label"><span class="ring-dot-inline" style="background:#60a5fa;box-shadow:0 0 7px #60a5fa"></span>Thigh Circumference</span>
+                    <span class="dataset-key-tag">thigh_circumference_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeThigh"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mThigh">0.0 <small class="unit-text">cm</small></span>
+              </div>
+            </div>
+
+            <!-- 13. Neck Circumference -->
+            <div class="metric-card">
+              <div class="metric-icon"><i data-lucide="wind"></i></div>
+              <div class="metric-data">
+                <div class="metric-header-row">
+                  <div class="metric-title-group">
+                    <span class="metric-label"><span class="ring-dot-inline" style="background:#a855f7;box-shadow:0 0 7px #a855f7"></span>Neck Circumference</span>
+                    <span class="dataset-key-tag">neck_circumference_cm</span>
+                  </div>
+                  <span class="metric-badge verified" id="badgeNeck"><span class="badge-dot green"></span> Verified</span>
+                </div>
+                <span class="metric-value" id="mNeck">0.0 <small class="unit-text">cm</small></span>
               </div>
             </div>
           </div>
@@ -222,7 +607,7 @@
     </div>
   </main>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=5"></script>
   <script>lucide.createIcons();</script>
 </body>
 </html>

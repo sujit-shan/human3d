@@ -1,0 +1,19 @@
+{
+  "height": { "slope": 1.0, "offset": 0.0 },
+  "chest": { "slope": 1.0, "offset": 0.0 },
+  "under_chest": { "slope": 1.0, "offset": 0.0 },
+  "waist": { "slope": 1.0, "offset": 0.0 },
+  "hip": { "slope": 1.0, "offset": 0.0 },
+  "pelvis": { "slope": 1.0, "offset": 0.0 },
+  "shoulder": { "slope": 1.0, "offset": 0.0 },
+  "front_build": { "slope": 1.0, "offset": 0.0 },
+  "neck_waist": { "slope": 1.0, "offset": 0.0 },
+  "leg": { "slope": 1.0, "offset": 0.0 },
+  "arm": { "slope": 1.0, "offset": 0.0 },
+  "thigh": { "slope": 1.0, "offset": 0.0 },
+  "neck": { "slope": 1.0, "offset": 0.0 },
+  "ankle": { "slope": 1.0, "offset": 0.0 },
+  "foot_length": { "slope": 1.0, "offset": 0.0 },
+  "foot_width": { "slope": 1.0, "offset": 0.0 },
+  "inseam": { "slope": 1.0, "offset": 0.0 }
+}

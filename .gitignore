@@ -49,3 +49,18 @@ Thumbs.db
 .vscode/
 .idea/
 .cache/
+pyrightconfig.json
+
+# Temporary, Logs & Scratch Files
+scratch/
+data/
+*.log
+*.txt
+benchmark_bodym_results.json
+curl_test_output.json
+fix_html.py
+fix_print.py
+inspect_mesh.py
+test_validation_engine.py
+compute_offsets.py
+

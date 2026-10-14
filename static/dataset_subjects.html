@@ -1,0 +1,1343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Human3D Dataset Explorer | 21 Benchmark Subjects</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    :root {
+      --bg-base: #090d16;
+      --bg-surface: rgba(17, 24, 39, 0.75);
+      --bg-surface-hover: rgba(30, 41, 59, 0.9);
+      --bg-surface-elevated: rgba(30, 41, 59, 0.6);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-accent: rgba(99, 102, 241, 0.35);
+      --primary: #6366f1;
+      --primary-gradient: linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%);
+      --accent-cyan: #38bdf8;
+      --accent-emerald: #10b981;
+      --accent-amber: #f59e0b;
+      --accent-rose: #f43f5e;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      line-height: 1.5;
+      background-image: 
+        radial-gradient(circle at 10% 10%, rgba(99, 102, 241, 0.15) 0%, transparent 45%),
+        radial-gradient(circle at 90% 90%, rgba(236, 72, 153, 0.12) 0%, transparent 45%),
+        radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.05) 0%, transparent 60%);
+      background-attachment: fixed;
+      padding-bottom: 80px;
+    }
+
+    /* Header Nav */
+    header {
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      padding: 14px 28px;
+    }
+
+    .nav-container {
+      max-width: 1500px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      background: var(--primary-gradient);
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      box-shadow: 0 4px 16px rgba(99, 102, 241, 0.4);
+    }
+
+    .brand-title {
+      font-size: 1.2rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #fff 0%, #cbd5e1 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .brand-subtitle {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      color: var(--text-main);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .nav-btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: rgba(255, 255, 255, 0.2);
+      transform: translateY(-1px);
+    }
+
+    .nav-btn.primary {
+      background: var(--primary-gradient);
+      border: none;
+      color: white;
+      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+    }
+
+    .nav-btn.primary:hover {
+      box-shadow: 0 6px 20px rgba(99, 102, 241, 0.55);
+      transform: translateY(-1.5px);
+    }
+
+    .unit-pill {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--accent-emerald);
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      padding: 4px 10px;
+      border-radius: 20px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Container */
+    .main-container {
+      max-width: 1500px;
+      margin: 0 auto;
+      padding: 32px 28px;
+    }
+
+    /* Hero */
+    .hero-banner {
+      background: linear-gradient(135deg, rgba(30, 41, 59, 0.7) 0%, rgba(15, 23, 42, 0.8) 100%);
+      border: 1px solid var(--border-accent);
+      border-radius: 20px;
+      padding: 32px 36px;
+      margin-bottom: 32px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero-banner::after {
+      content: '';
+      position: absolute;
+      top: -50%;
+      right: -10%;
+      width: 400px;
+      height: 400px;
+      background: radial-gradient(circle, rgba(99, 102, 241, 0.2) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+
+    .hero-headline {
+      font-size: 2.2rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+      background: linear-gradient(135deg, #ffffff 0%, #e2e8f0 60%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 10px;
+    }
+
+    .hero-desc {
+      color: var(--text-muted);
+      font-size: 1rem;
+      max-width: 800px;
+      line-height: 1.6;
+    }
+
+    /* Stats Grid */
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-top: 20px;
+    }
+
+    .stat-chip {
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 18px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      backdrop-filter: blur(10px);
+    }
+
+    .stat-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .stat-icon.blue { background: rgba(56, 189, 248, 0.15); color: var(--accent-cyan); }
+    .stat-icon.purple { background: rgba(168, 85, 247, 0.15); color: #c084fc; }
+    .stat-icon.pink { background: rgba(244, 63, 94, 0.15); color: var(--accent-rose); }
+    .stat-icon.emerald { background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald); }
+
+    .stat-val {
+      font-size: 1.35rem;
+      font-weight: 800;
+      font-family: var(--font-mono);
+      color: var(--text-main);
+      line-height: 1.1;
+    }
+
+    .stat-lbl {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    /* Filter & Controls Toolbar */
+    .toolbar-panel {
+      background: var(--bg-surface);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 24px;
+      margin-bottom: 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .search-box {
+      position: relative;
+      flex: 1;
+      min-width: 260px;
+      max-width: 450px;
+    }
+
+    .search-box i {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-dim);
+      width: 16px;
+      height: 16px;
+    }
+
+    .search-input {
+      width: 100%;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px 10px 40px;
+      color: var(--text-main);
+      font-size: 0.88rem;
+      font-family: var(--font-sans);
+      outline: none;
+      transition: all 0.2s ease;
+    }
+
+    .search-input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+    }
+
+    .filter-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .filter-pill {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 14px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s ease;
+    }
+
+    .filter-pill:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-main);
+    }
+
+    .filter-pill.active {
+      background: rgba(99, 102, 241, 0.2);
+      border-color: var(--primary);
+      color: #a5b4fc;
+      box-shadow: 0 2px 10px rgba(99, 102, 241, 0.25);
+    }
+
+    .select-dropdown {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      color: var(--text-main);
+      padding: 8px 14px;
+      font-size: 0.82rem;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      outline: none;
+    }
+
+    .view-toggle {
+      display: flex;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+    }
+
+    .view-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+
+    .view-btn.active {
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text-main);
+    }
+
+    /* Subject Cards Grid */
+    .subjects-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+      gap: 24px;
+    }
+
+    .subject-card {
+      background: var(--bg-surface);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      position: relative;
+    }
+
+    .subject-card:hover {
+      border-color: var(--border-accent);
+      transform: translateY(-3px);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4), 0 0 20px rgba(99, 102, 241, 0.15);
+    }
+
+    .card-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(15, 23, 42, 0.4);
+    }
+
+    .sub-identity {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .sub-id-badge {
+      font-size: 0.95rem;
+      font-weight: 800;
+      color: #ffffff;
+      background: rgba(99, 102, 241, 0.2);
+      border: 1px solid rgba(99, 102, 241, 0.4);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-family: var(--font-mono);
+    }
+
+    .sub-gender-pill {
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      text-transform: capitalize;
+    }
+
+    .sub-gender-pill.female {
+      background: rgba(244, 63, 94, 0.15);
+      color: #fb7185;
+      border: 1px solid rgba(244, 63, 94, 0.3);
+    }
+
+    .sub-gender-pill.male {
+      background: rgba(56, 189, 248, 0.15);
+      color: #38bdf8;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+
+    .sub-meta-tags {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    /* Visual Photos Gallery */
+    .card-media-gallery {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 14px 18px 0;
+    }
+
+    .photo-thumb-wrapper {
+      position: relative;
+      height: 190px;
+      background: rgba(15, 23, 42, 0.7);
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .photo-thumb-wrapper img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      transition: transform 0.3s ease;
+    }
+
+    .photo-thumb-wrapper:hover img {
+      transform: scale(1.04);
+    }
+
+    .photo-angle-tag {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(6px);
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: #cbd5e1;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    /* Stature & Weight Highlights */
+    .biometrics-highlight {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 10px;
+      padding: 14px 18px;
+      margin: 12px 18px;
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+
+    .bio-item {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .bio-lbl {
+      font-size: 0.7rem;
+      color: var(--text-dim);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .bio-val {
+      font-size: 1.15rem;
+      font-weight: 800;
+      font-family: var(--font-mono);
+      color: var(--text-main);
+    }
+
+    .bio-val small {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      font-weight: 500;
+      margin-left: 2px;
+    }
+
+    /* Measurements Matrix Grid */
+    .measurements-container {
+      padding: 0 18px 14px;
+      flex: 1;
+    }
+
+    .meas-section-title {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: #a5b4fc;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .measurements-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .meas-pill {
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      border-radius: 8px;
+      padding: 6px 10px;
+      transition: all 0.15s ease;
+    }
+
+    .meas-pill:hover {
+      background: rgba(99, 102, 241, 0.1);
+      border-color: rgba(99, 102, 241, 0.25);
+    }
+
+    .meas-lbl {
+      font-size: 0.68rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .meas-val {
+      font-size: 0.88rem;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      color: #f1f5f9;
+      display: flex;
+      align-items: baseline;
+      gap: 3px;
+    }
+
+    .meas-val span {
+      font-size: 0.68rem;
+      color: var(--accent-cyan);
+      font-weight: 500;
+    }
+
+    /* Card Footer CTA */
+    .card-footer {
+      padding: 14px 18px;
+      border-top: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.5);
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .btn-card-action {
+      flex: 1;
+      padding: 9px 14px;
+      border-radius: 9px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+
+    .btn-card-action.primary {
+      background: var(--primary-gradient);
+      color: white;
+      border: none;
+      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+    }
+
+    .btn-card-action.primary:hover {
+      box-shadow: 0 6px 18px rgba(99, 102, 241, 0.5);
+      transform: translateY(-1px);
+    }
+
+    .btn-card-action.secondary {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-main);
+      border: 1px solid var(--border);
+    }
+
+    .btn-card-action.secondary:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+
+    /* Comparison Table View */
+    .table-view-container {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow-x: auto;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+      display: none;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.84rem;
+    }
+
+    .data-table th, .data-table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .data-table th {
+      background: rgba(15, 23, 42, 0.95);
+      color: var(--text-muted);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .data-table tr:hover td {
+      background: rgba(99, 102, 241, 0.05);
+    }
+
+    .data-table td strong {
+      color: var(--text-main);
+      font-family: var(--font-mono);
+    }
+
+    /* JSON Inspector Modal */
+    .json-modal-backdrop {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(8px);
+      z-index: 999;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .json-modal-content {
+      background: #0f172a;
+      border: 1px solid var(--border-accent);
+      border-radius: 18px;
+      width: 100%;
+      max-width: 900px;
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      overflow: hidden;
+    }
+
+    .json-modal-header {
+      padding: 16px 22px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(30, 41, 59, 0.4);
+    }
+
+    .json-modal-body {
+      padding: 18px;
+      overflow-y: auto;
+      flex: 1;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: #38bdf8;
+      background: #090d16;
+    }
+
+    pre code {
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    /* Photo Lightbox */
+    .lightbox-backdrop {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.88);
+      backdrop-filter: blur(10px);
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 30px;
+    }
+
+    .lightbox-img {
+      max-width: 90vw;
+      max-height: 88vh;
+      object-fit: contain;
+      border-radius: 12px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.8);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+
+    /* Toast Notification */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: #1e293b;
+      color: #f8fafc;
+      padding: 12px 20px;
+      border-radius: 10px;
+      border: 1px solid var(--accent-emerald);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+      z-index: 1100;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      transform: translateY(100px);
+      opacity: 0;
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .toast.show {
+      transform: translateY(0);
+      opacity: 1;
+    }
+
+    @media (max-width: 768px) {
+      .main-container { padding: 18px 14px; }
+      .hero-banner { padding: 22px 18px; }
+      .hero-headline { font-size: 1.6rem; }
+      .subjects-grid { grid-template-columns: 1fr; }
+      .measurements-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+  <header>
+    <div class="nav-container">
+      <a href="/" class="brand-group">
+        <div class="brand-icon">
+          <i data-lucide="scan"></i>
+        </div>
+        <div>
+          <div class="brand-title">Human3D Benchmark Dataset</div>
+          <div class="brand-subtitle">Standardized Multi-view Anthropometrics (21 Subjects)</div>
+        </div>
+      </a>
+
+      <div class="nav-actions">
+        <span class="unit-pill">
+          <i data-lucide="check-circle-2" style="width: 14px; height: 14px;"></i> Standard: cm · kg
+        </span>
+        <a href="/" class="nav-btn">
+          <i data-lucide="arrow-left" style="width: 15px; height: 15px;"></i> 3D Sizing Engine
+        </a>
+        <a href="/static/reference.html" class="nav-btn">
+          <i data-lucide="book-open" style="width: 15px; height: 15px;"></i> Validation Hub
+        </a>
+        <button type="button" class="nav-btn" onclick="openJsonModal()">
+          <i data-lucide="code" style="width: 15px; height: 15px;"></i> View JSON
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="main-container">
+
+    <!-- Hero Banner with Core Metrics -->
+    <section class="hero-banner">
+      <div class="hero-top">
+        <div>
+          <h1 class="hero-headline">Anthropometric Benchmark Dataset</h1>
+          <p class="hero-desc">
+            Explore 21 multi-view human subjects with verified ground-truth body dimensions. Every subject includes standardized front & side photography, demographic attributes, and 13 millimeter-precise body circumference & length ground truth measurements strictly recorded in <strong>centimeters (cm)</strong> and <strong>kilograms (kg)</strong>.
+          </p>
+        </div>
+        <a href="/?subject=0" class="nav-btn primary" style="padding: 12px 22px; font-size: 0.95rem;">
+          <i data-lucide="play" style="width: 16px; height: 16px;"></i> Launch 3D Engine with Sub 0
+        </a>
+      </div>
+
+      <!-- Stats Counters -->
+      <div class="stats-row">
+        <div class="stat-chip">
+          <div class="stat-icon blue"><i data-lucide="users"></i></div>
+          <div>
+            <div class="stat-val" id="statTotalSubjects">21</div>
+            <div class="stat-lbl">Total Subjects</div>
+          </div>
+        </div>
+        <div class="stat-chip">
+          <div class="stat-icon pink"><i data-lucide="user"></i></div>
+          <div>
+            <div class="stat-val" id="statFemaleSubjects">8</div>
+            <div class="stat-lbl">Female (♀)</div>
+          </div>
+        </div>
+        <div class="stat-chip">
+          <div class="stat-icon purple"><i data-lucide="user"></i></div>
+          <div>
+            <div class="stat-val" id="statMaleSubjects">13</div>
+            <div class="stat-lbl">Male (♂)</div>
+          </div>
+        </div>
+        <div class="stat-chip">
+          <div class="stat-icon emerald"><i data-lucide="ruler"></i></div>
+          <div>
+            <div class="stat-val">152 - 190<small style="font-size:0.75rem; color:#94a3b8;"> cm</small></div>
+            <div class="stat-lbl">Height Range</div>
+          </div>
+        </div>
+        <div class="stat-chip">
+          <div class="stat-icon blue"><i data-lucide="scale"></i></div>
+          <div>
+            <div class="stat-val">43 - 100<small style="font-size:0.75rem; color:#94a3b8;"> kg</small></div>
+            <div class="stat-lbl">Weight Range</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Toolbar Filters & Search -->
+    <div class="toolbar-panel">
+      <div class="search-box">
+        <i data-lucide="search"></i>
+        <input type="text" id="searchInput" class="search-input" placeholder="Search by ID, ethnicity, profession, age..." oninput="onFilterChange()" />
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-pill active" data-gender="all" onclick="setGenderFilter('all')">
+          All (<span id="countAll">21</span>)
+        </div>
+        <div class="filter-pill" data-gender="female" onclick="setGenderFilter('female')">
+          Female ♀ (<span id="countFemale">8</span>)
+        </div>
+        <div class="filter-pill" data-gender="male" onclick="setGenderFilter('male')">
+          Male ♂ (<span id="countMale">13</span>)
+        </div>
+
+        <select id="sortSelect" class="select-dropdown" onchange="onFilterChange()">
+          <option value="id-asc">Sort: ID (0 to 20)</option>
+          <option value="id-desc">Sort: ID (20 to 0)</option>
+          <option value="height-desc">Sort: Height (Tallest)</option>
+          <option value="height-asc">Sort: Height (Shortest)</option>
+          <option value="weight-desc">Sort: Weight (Heaviest)</option>
+          <option value="weight-asc">Sort: Weight (Lightest)</option>
+          <option value="age-desc">Sort: Age (Oldest)</option>
+          <option value="age-asc">Sort: Age (Youngest)</option>
+        </select>
+
+        <div class="view-toggle">
+          <button type="button" class="view-btn active" id="btnViewGrid" onclick="setViewMode('grid')">
+            <i data-lucide="grid" style="width: 14px; height: 14px;"></i> Cards
+          </button>
+          <button type="button" class="view-btn" id="btnViewTable" onclick="setViewMode('table')">
+            <i data-lucide="table" style="width: 14px; height: 14px;"></i> Table
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Active Result Count Summary -->
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; color: var(--text-muted); font-size: 0.85rem;">
+      <div>Showing <strong id="visibleCount" style="color: var(--text-main);">21</strong> of 21 subjects</div>
+      <div style="font-size: 0.78rem;">Click <strong>Load in 3D Engine</strong> to instantly test 3D mesh slicing on any subject</div>
+    </div>
+
+    <!-- Subjects Cards Grid -->
+    <div class="subjects-grid" id="subjectsGrid">
+      <!-- Injected by JavaScript -->
+    </div>
+
+    <!-- Full Comparison Table View (Toggled) -->
+    <div class="table-view-container" id="subjectsTableView">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Photo</th>
+            <th>ID</th>
+            <th>Gender</th>
+            <th>Age</th>
+            <th>Ethnicity</th>
+            <th>Profession</th>
+            <th>Height</th>
+            <th>Weight</th>
+            <th>Chest</th>
+            <th>Waist</th>
+            <th>Hips</th>
+            <th>Shoulder</th>
+            <th>Arm</th>
+            <th>Leg</th>
+            <th>Thigh</th>
+            <th>Neck</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody">
+          <!-- Injected by JavaScript -->
+        </tbody>
+      </table>
+    </div>
+
+  </main>
+
+  <!-- JSON Inspector Modal -->
+  <div class="json-modal-backdrop" id="jsonModalBackdrop" onclick="if(event.target === this) closeJsonModal()">
+    <div class="json-modal-content">
+      <div class="json-modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <i data-lucide="file-json" style="color: var(--accent-cyan); width: 20px; height: 20px;"></i>
+          <strong style="color: #fff; font-size: 1rem;">Raw API JSON Payload (/api/dataset/subjects)</strong>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="nav-btn" onclick="copyRawJson()" style="padding: 6px 12px; font-size: 0.78rem;">
+            <i data-lucide="copy" style="width: 14px; height: 14px;"></i> Copy JSON
+          </button>
+          <a href="/api/dataset/subjects?format=json" target="_blank" class="nav-btn" style="padding: 6px 12px; font-size: 0.78rem;">
+            <i data-lucide="external-link" style="width: 14px; height: 14px;"></i> Open Raw
+          </a>
+          <button type="button" class="nav-btn" onclick="closeJsonModal()" style="padding: 6px 10px;">
+            <i data-lucide="x" style="width: 15px; height: 15px;"></i>
+          </button>
+        </div>
+      </div>
+      <div class="json-modal-body">
+        <pre><code id="jsonCodeBlock">// Loading JSON...</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full Photo Lightbox -->
+  <div class="lightbox-backdrop" id="lightboxBackdrop" onclick="closeLightbox()">
+    <img id="lightboxImg" class="lightbox-img" src="" alt="Full Subject Photo" />
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast">
+    <i data-lucide="check-circle" style="color: var(--accent-emerald); width: 18px; height: 18px;"></i>
+    <span id="toastMsg">Action completed successfully</span>
+  </div>
+
+  <script>
+    // State
+    let rawDataset = [];
+    let currentGenderFilter = 'all';
+    let currentViewMode = 'grid';
+
+    // Dimension keys mapping to clean readable labels
+    const dimensionMeta = [
+      { key: 'chest_circumference_cm', label: 'Chest' },
+      { key: 'waist_circumference_cm', label: 'Waist' },
+      { key: 'hips_circumference_cm', label: 'Hips' },
+      { key: 'shoulder_width_cm', label: 'Shoulder' },
+      { key: 'arm_length_cm', label: 'Arm Length' },
+      { key: 'leg_length_cm', label: 'Leg (Outseam)' },
+      { key: 'thigh_circumference_cm', label: 'Thigh' },
+      { key: 'neck_circumference_cm', label: 'Neck' },
+      { key: 'under_chest_circumference_cm', label: 'Under Chest' },
+      { key: 'pelvis_circumference_cm', label: 'Pelvis' },
+      { key: 'front_build_cm', label: 'Front Build' },
+      { key: 'neck_waist_length_front_cm', label: 'Neck-Waist' }
+    ];
+
+    async function initDatasetExplorer() {
+      try {
+        const res = await fetch('/api/dataset/subjects?format=json');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        rawDataset = data.subjects || [];
+
+        // Update JSON modal code block
+        document.getElementById('jsonCodeBlock').textContent = JSON.stringify(data, null, 2);
+
+        // Update counts
+        const females = rawDataset.filter(s => s.gender.toLowerCase() === 'female').length;
+        const males = rawDataset.filter(s => s.gender.toLowerCase() === 'male').length;
+        document.getElementById('statTotalSubjects').textContent = rawDataset.length;
+        document.getElementById('statFemaleSubjects').textContent = females;
+        document.getElementById('statMaleSubjects').textContent = males;
+        document.getElementById('countAll').textContent = rawDataset.length;
+        document.getElementById('countFemale').textContent = females;
+        document.getElementById('countMale').textContent = males;
+
+        renderSubjects();
+      } catch (err) {
+        console.error('Failed to load dataset:', err);
+        document.getElementById('subjectsGrid').innerHTML = `
+          <div style="grid-column: 1/-1; padding: 40px; text-align: center; color: #f87171; background: rgba(239, 68, 68, 0.1); border-radius: 12px; border: 1px solid rgba(239, 68, 68, 0.3);">
+            <h3>Failed to load dataset subjects</h3>
+            <p style="color: #94a3b8; margin-top: 8px;">Error: ${err.message}</p>
+          </div>
+        `;
+      }
+    }
+
+    function renderSubjects() {
+      const search = document.getElementById('searchInput').value.trim().toLowerCase();
+      const sortVal = document.getElementById('sortSelect').value;
+
+      // 1. Filter
+      let filtered = rawDataset.filter(s => {
+        // Gender filter
+        if (currentGenderFilter !== 'all' && s.gender.toLowerCase() !== currentGenderFilter) {
+          return false;
+        }
+        // Search filter
+        if (search) {
+          const hay = `${s.id} ${s.gender} ${s.race} ${s.profession} ${s.age} ${s.height_cm} ${s.weight_kg}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+
+      // 2. Sort
+      filtered.sort((a, b) => {
+        if (sortVal === 'id-asc') return parseInt(a.id) - parseInt(b.id);
+        if (sortVal === 'id-desc') return parseInt(b.id) - parseInt(a.id);
+        if (sortVal === 'height-desc') return b.height_cm - a.height_cm;
+        if (sortVal === 'height-asc') return a.height_cm - b.height_cm;
+        if (sortVal === 'weight-desc') return b.weight_kg - a.weight_kg;
+        if (sortVal === 'weight-asc') return a.weight_kg - b.weight_kg;
+        if (sortVal === 'age-desc') return (parseInt(b.age) || 0) - (parseInt(a.age) || 0);
+        if (sortVal === 'age-asc') return (parseInt(a.age) || 0) - (parseInt(b.age) || 0);
+        return 0;
+      });
+
+      document.getElementById('visibleCount').textContent = filtered.length;
+
+      // 3. Render Grid
+      const grid = document.getElementById('subjectsGrid');
+      grid.innerHTML = '';
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `
+          <div style="grid-column: 1/-1; padding: 48px; text-align: center; color: var(--text-muted); background: var(--bg-surface); border-radius: 16px; border: 1px dashed var(--border);">
+            <i data-lucide="search-x" style="width: 48px; height: 48px; color: var(--text-dim); margin-bottom: 12px;"></i>
+            <div style="font-size: 1.1rem; font-weight: 700; color: #cbd5e1;">No subjects matched your filter criteria</div>
+            <p style="font-size: 0.85rem; margin-top: 6px;">Try adjusting your search query or gender filter.</p>
+          </div>
+        `;
+        lucide.createIcons();
+        return;
+      }
+
+      filtered.forEach(s => {
+        const isFemale = s.gender.toLowerCase() === 'female';
+        const genderClass = isFemale ? 'female' : 'male';
+        const genderIcon = isFemale ? '♀' : '♂';
+        
+        // Calculate BMI
+        const hMeters = s.height_cm / 100.0;
+        const bmi = (hMeters > 0 && s.weight_kg > 0) ? (s.weight_kg / (hMeters * hMeters)).toFixed(1) : '--';
+
+        const card = document.createElement('div');
+        card.className = 'subject-card';
+        card.innerHTML = `
+          <div class="card-header">
+            <div class="sub-identity">
+              <span class="sub-id-badge">Sub #${s.id}</span>
+              <span class="sub-gender-pill ${genderClass}">${genderIcon} ${s.gender}</span>
+            </div>
+            <div class="sub-meta-tags">
+              <span>${s.age !== '--' ? s.age + 'y' : ''}</span>
+              <span>·</span>
+              <span style="text-transform: capitalize;">${s.race}</span>
+              <span>·</span>
+              <span style="text-transform: capitalize;">${s.profession}</span>
+            </div>
+          </div>
+
+          <div class="card-media-gallery">
+            <div class="photo-thumb-wrapper" onclick="openLightbox('${s.front_img_url}')" title="Click to view full photo">
+              <img src="${s.front_img_url}" alt="Subject ${s.id} Front View" loading="lazy" />
+              <div class="photo-angle-tag">Front (0°)</div>
+            </div>
+            <div class="photo-thumb-wrapper" onclick="openLightbox('${s.side_img_url}')" title="Click to view full photo">
+              <img src="${s.side_img_url}" alt="Subject ${s.id} Side View" loading="lazy" />
+              <div class="photo-angle-tag">Side (90°)</div>
+            </div>
+          </div>
+
+          <div class="biometrics-highlight">
+            <div class="bio-item">
+              <span class="bio-lbl">Height</span>
+              <span class="bio-val">${s.height_cm.toFixed(1)} <small>cm</small></span>
+            </div>
+            <div class="bio-item">
+              <span class="bio-lbl">Weight</span>
+              <span class="bio-val">${s.weight_kg.toFixed(1)} <small>kg</small></span>
+            </div>
+            <div class="bio-item">
+              <span class="bio-lbl">BMI</span>
+              <span class="bio-val">${bmi}</span>
+            </div>
+          </div>
+
+          <div class="measurements-container">
+            <div class="meas-section-title">
+              <i data-lucide="ruler" style="width: 13px; height: 13px;"></i> Ground Truth Dimensions (cm)
+            </div>
+            <div class="measurements-grid">
+              ${dimensionMeta.map(dim => {
+                const val = s.measurements[dim.key] || s.measurements[dim.key.replace('_cm', '')] || '--';
+                return `
+                  <div class="meas-pill" title="${dim.label}: ${val} cm">
+                    <div class="meas-lbl">${dim.label}</div>
+                    <div class="meas-val">${val} <span>cm</span></div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="card-footer">
+            <a href="/?subject=${s.id}" class="btn-card-action primary">
+              <i data-lucide="play" style="width: 14px; height: 14px;"></i> Load in 3D Engine
+            </a>
+            <button type="button" class="btn-card-action secondary" onclick="copySubjectJson('${s.id}')" title="Copy Subject Measurements JSON">
+              <i data-lucide="copy" style="width: 14px; height: 14px;"></i> Copy
+            </button>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+
+      // 4. Render Table
+      const tBody = document.getElementById('tableBody');
+      tBody.innerHTML = '';
+      filtered.forEach(s => {
+        const isFemale = s.gender.toLowerCase() === 'female';
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>
+            <img src="${s.front_img_url}" alt="Sub ${s.id}" style="width: 32px; height: 32px; object-fit: cover; border-radius: 6px; cursor: pointer;" onclick="openLightbox('${s.front_img_url}')" />
+          </td>
+          <td><strong>Sub #${s.id}</strong></td>
+          <td><span class="sub-gender-pill ${isFemale ? 'female' : 'male'}">${isFemale ? '♀' : '♂'} ${s.gender}</span></td>
+          <td>${s.age}y</td>
+          <td style="text-transform: capitalize;">${s.race}</td>
+          <td style="text-transform: capitalize;">${s.profession}</td>
+          <td><strong>${s.height_cm.toFixed(1)} cm</strong></td>
+          <td><strong>${s.weight_kg.toFixed(1)} kg</strong></td>
+          <td>${s.measurements.chest_circumference_cm || '--'} cm</td>
+          <td>${s.measurements.waist_circumference_cm || '--'} cm</td>
+          <td>${s.measurements.hips_circumference_cm || '--'} cm</td>
+          <td>${s.measurements.shoulder_width_cm || '--'} cm</td>
+          <td>${s.measurements.arm_length_cm || '--'} cm</td>
+          <td>${s.measurements.leg_length_cm || '--'} cm</td>
+          <td>${s.measurements.thigh_circumference_cm || '--'} cm</td>
+          <td>${s.measurements.neck_circumference_cm || '--'} cm</td>
+          <td>
+            <a href="/?subject=${s.id}" class="nav-btn primary" style="padding: 4px 10px; font-size: 0.75rem;">
+              <i data-lucide="play" style="width: 12px; height: 12px;"></i> Load
+            </a>
+          </td>
+        `;
+        tBody.appendChild(row);
+      });
+
+      lucide.createIcons();
+    }
+
+    // Filter Handlers
+    function setGenderFilter(gender) {
+      currentGenderFilter = gender;
+      document.querySelectorAll('.filter-pill').forEach(el => {
+        if (el.getAttribute('data-gender') === gender) {
+          el.classList.add('active');
+        } else {
+          el.classList.remove('active');
+        }
+      });
+      renderSubjects();
+    }
+
+    function onFilterChange() {
+      renderSubjects();
+    }
+
+    function setViewMode(mode) {
+      currentViewMode = mode;
+      const grid = document.getElementById('subjectsGrid');
+      const table = document.getElementById('subjectsTableView');
+      const btnGrid = document.getElementById('btnViewGrid');
+      const btnTable = document.getElementById('btnViewTable');
+
+      if (mode === 'grid') {
+        grid.style.display = 'grid';
+        table.style.display = 'none';
+        btnGrid.classList.add('active');
+        btnTable.classList.remove('active');
+      } else {
+        grid.style.display = 'none';
+        table.style.display = 'block';
+        btnGrid.classList.remove('active');
+        btnTable.classList.add('active');
+      }
+    }
+
+    // Lightbox
+    function openLightbox(url) {
+      const box = document.getElementById('lightboxBackdrop');
+      const img = document.getElementById('lightboxImg');
+      img.src = url;
+      box.style.display = 'flex';
+    }
+
+    function closeLightbox() {
+      document.getElementById('lightboxBackdrop').style.display = 'none';
+    }
+
+    // JSON Modal
+    function openJsonModal() {
+      document.getElementById('jsonModalBackdrop').style.display = 'flex';
+    }
+
+    function closeJsonModal() {
+      document.getElementById('jsonModalBackdrop').style.display = 'none';
+    }
+
+    function copyRawJson() {
+      const code = document.getElementById('jsonCodeBlock').textContent;
+      navigator.clipboard.writeText(code);
+      showToast("Full dataset JSON copied to clipboard!");
+    }
+
+    function copySubjectJson(subId) {
+      const sub = rawDataset.find(s => String(s.id) === String(subId));
+      if (sub) {
+        navigator.clipboard.writeText(JSON.stringify(sub, null, 2));
+        showToast(`Subject #${subId} JSON copied to clipboard!`);
+      }
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toastMsg').textContent = msg;
+      toast.classList.add('show');
+      setTimeout(() => { toast.classList.remove('show'); }, 3000);
+    }
+
+    // Keyboard handlers
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeLightbox();
+        closeJsonModal();
+      }
+    });
+
+    // Boot
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      initDatasetExplorer();
+    });
+  </script>
+</body>
+</html>
