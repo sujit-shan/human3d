@@ -2,6 +2,119 @@ let currentMode = 'photo';
 let selectedFile = null;
 let selectedSideFile = null;
 let currentMeasurements = null;
+const aiColState = {
+  gemini:     { meas: null, status: null },
+  openrouter: { meas: null, status: null },
+  omni:       { meas: null, status: null },
+  groq:       { meas: null, status: null },
+  omnirouter: { meas: null, status: null },
+};
+
+const AI_COL_SPECS = [
+  {
+    key: 'gemini',
+    noteLabel: 'Gemini',
+    valColor: '#e9d5ff',
+    spinColor: '#c084fc',
+    bg: 'rgba(168, 85, 247, 0.06)',
+    checkboxId: 'useGeminiApiCheckbox',
+    btnId: 'btnAnalyzeGemini',
+    btnHtml: '<i data-lucide="zap"></i> Gemini 3 Flash',
+    hdrId: 'evalApiColHeader',
+    accId: 'evalGeminiAccuracy',
+    maeId: 'evalGeminiMae',
+    exportKey: 'gemini_api_measurements',
+  },
+  {
+    key: 'openrouter',
+    noteLabel: 'OR',
+    valColor: '#99f6e4',
+    spinColor: '#2dd4bf',
+    bg: 'rgba(20, 184, 166, 0.06)',
+    checkboxId: 'useOpenRouterApiCheckbox',
+    btnId: 'btnAnalyzeOpenRouter',
+    btnHtml: '<i data-lucide="sparkles"></i> OpenRouter (Muse)',
+    hdrId: 'evalOpenRouterColHeader',
+    hdrPrefix: 'OR',
+    accId: 'evalOpenRouterAccuracy',
+    maeId: 'evalOpenRouterMae',
+    provider: 'openrouter',
+    modelElId: 'openrouterModelSelect',
+    defaultModel: 'meta/muse-ember-1.1:free',
+    keyInputId: 'openrouterApiKeyInput',
+    exportKey: 'openrouter_api_measurements',
+  },
+  {
+    key: 'omni',
+    noteLabel: 'Omni',
+    valColor: '#fef08a',
+    spinColor: '#facc15',
+    bg: 'rgba(234, 179, 8, 0.06)',
+    checkboxId: 'useOmniApiCheckbox',
+    btnId: 'btnAnalyzeOmni',
+    btnHtml: '<i data-lucide="eye"></i> Nemotron-Omni',
+    hdrId: 'evalOmniColHeader',
+    hdrPrefix: 'Omni',
+    accId: 'evalOmniAccuracy',
+    maeId: 'evalOmniMae',
+    provider: 'openrouter',
+    model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    keyInputId: 'openrouterApiKeyInput',
+    shortLabel: 'Nemotron-Omni',
+    exportKey: 'nemotron_omni_api_measurements',
+  },
+  {
+    key: 'groq',
+    noteLabel: 'Groq',
+    valColor: '#fed7aa',
+    spinColor: '#fb923c',
+    bg: 'rgba(249, 115, 22, 0.06)',
+    checkboxId: 'useGroqApiCheckbox',
+    btnId: 'btnAnalyzeGroq',
+    btnHtml: '<i data-lucide="cpu"></i> Groq Qwen 3.8',
+    accId: 'evalGroqAccuracy',
+    maeId: 'evalGroqMae',
+    provider: 'groq',
+    model: 'qwen/qwen3.8-27b',
+    keyInputId: 'groqApiKeyInput',
+    shortLabel: 'Qwen 3.8',
+    exportKey: 'groq_api_measurements',
+  },
+  {
+    key: 'omnirouter',
+    noteLabel: 'OmniR',
+    valColor: '#c7d2fe',
+    spinColor: '#818cf8',
+    bg: 'rgba(129, 140, 248, 0.06)',
+    checkboxId: 'useOmniRouterApiCheckbox',
+    btnId: 'btnAnalyzeOmniRouter',
+    btnHtml: '<i data-lucide="network"></i> OmniRouter Only',
+    hdrId: 'evalOmniRouterColHeader',
+    hdrPrefix: 'OmniR',
+    accId: 'evalOmniRouterAccuracy',
+    maeId: 'evalOmniRouterMae',
+    provider: 'omnirouter',
+    modelElId: 'omnirouterModelInput',
+    defaultModel: 'auto/best-free',
+    keyInputId: 'omnirouterApiKeyInput',
+    baseUrlElId: 'omnirouterBaseUrlInput',
+    exportKey: 'omnirouter_api_measurements',
+  },
+];
+
+function _resetAllAiCols() {
+  AI_COL_SPECS.forEach(s => { aiColState[s.key] = { meas: null, status: null }; });
+}
+function _hasAnyAiMeas() {
+  return AI_COL_SPECS.some(s => !!aiColState[s.key].meas);
+}
+function _firstAvailableMeas() {
+  if (currentMeasurements) return currentMeasurements;
+  for (const s of AI_COL_SPECS) {
+    if (aiColState[s.key].meas) return aiColState[s.key].meas;
+  }
+  return null;
+}
 let currentUnitSystem = 'cm'; // 'cm' (default standard from Body Measurements Dataset) or 'in'
 let currentGroundTruth = null;
 let currentSubjectId = null;
@@ -11,6 +124,9 @@ let datasetSubjectsCache = [];
 let isolineRings3D = [];        // THREE.LineLoop objects currently in scene
 let isolineLabelsData = [];     // { key, name, color, centroid, el } per ring label
 let meshCenterOffset = { x: 0, y: 0, z: 0 };  // AABB center subtracted during geometry.center()
+let meshScaleFactor = 1.0;      // Auto-converts cm (>10 units) to meters (~1.7 units)
+let defaultCameraZ = 2.5;       // Auto-framed default camera distance
+let isLabels3D = true;
 
 
 // Tab Switch
@@ -64,6 +180,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   setInterval(checkHealth, 8000);
   initSideDropzone();
   await populateDatasetSelector();
+
+  const heightInputEl = document.getElementById('knownHeightInput');
+  const weightInputEl = document.getElementById('knownWeightInput');
+  if (heightInputEl) heightInputEl.addEventListener('input', updateInputReadiness);
+  if (weightInputEl) weightInputEl.addEventListener('input', updateInputReadiness);
+  updateInputReadiness();
 
   // Support direct loading via query parameter e.g. /?subject=0
   try {
@@ -125,6 +247,12 @@ function handleFile(file) {
   }
 
   btnAnalyze.disabled = false;
+  const isPhoto = (currentMode === 'photo');
+  AI_COL_SPECS.forEach(s => {
+    const el = document.getElementById(s.btnId);
+    if (el) el.disabled = !isPhoto;
+  });
+  updateInputReadiness();
 }
 
 function clearFile(e) {
@@ -136,6 +264,11 @@ function clearFile(e) {
   document.getElementById('filePreviewImg').src = '';
   document.getElementById('filePreviewVideo').src = '';
   document.getElementById('btnAnalyze').disabled = true;
+  AI_COL_SPECS.forEach(s => {
+    const el = document.getElementById(s.btnId);
+    if (el) el.disabled = true;
+  });
+  updateInputReadiness();
 }
 
 // Drag & Drop for Side Profile (Dual-View Slicing)
@@ -182,6 +315,7 @@ function handleSideFile(file) {
     statusBadge.style.color = '#10b981';
     statusBadge.style.borderColor = 'rgba(16, 185, 129, 0.4)';
   }
+  updateInputReadiness();
 }
 
 function clearSideFile(e) {
@@ -201,8 +335,196 @@ function clearSideFile(e) {
     statusBadge.style.color = '#38bdf8';
     statusBadge.style.borderColor = 'rgba(56, 189, 248, 0.3)';
   }
+  updateInputReadiness();
 }
 
+function updateInputReadiness() {
+  const hasFront = !!selectedFile;
+  const hasSide = !!selectedSideFile;
+  const hVal = parseFloat(document.getElementById('knownHeightInput')?.value || '');
+  const wVal = parseFloat(document.getElementById('knownWeightInput')?.value || '');
+  const hasHeight = Number.isFinite(hVal) && hVal > 80;
+  const hasWeight = Number.isFinite(wVal) && wVal > 20;
+
+  const states = [
+    ['pillFront', hasFront, 'Front Photo'],
+    ['pillSide', hasSide, '90° Side Photo'],
+    ['pillHeight', hasHeight, 'Known Height'],
+    ['pillWeight', hasWeight, 'Body Weight'],
+  ];
+  let readyCount = 0;
+  states.forEach(([id, ok, label]) => {
+    if (ok) readyCount += 1;
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = (ok ? '✓ ' : '○ ') + label;
+    el.style.color = ok ? '#34d399' : '#94a3b8';
+    el.style.borderColor = ok ? 'rgba(16, 185, 129, 0.45)' : 'rgba(148, 163, 184, 0.3)';
+    el.style.background = ok ? 'rgba(16, 185, 129, 0.12)' : 'transparent';
+  });
+
+  const summary = document.getElementById('readinessSummary');
+  if (summary) {
+    summary.textContent = readyCount === 4 ? '4 / 4 Full Dual-View + Scale Ready' : `${readyCount} / 4 inputs ready`;
+    summary.style.color = readyCount === 4 ? '#34d399' : (readyCount >= 2 ? '#38bdf8' : '#fbbf24');
+  }
+}
+
+
+const API_MODEL_OPTIONS = {
+  gemini: [
+    { value: 'models/gemini-3-flash-preview', label: 'gemini-3-flash-preview' },
+    { value: 'models/gemini-3.1-flash-lite', label: 'gemini-3.1-flash-lite' },
+  ],
+};
+
+function onApiProviderChange() {
+  const provEl = document.getElementById('apiProviderSelect');
+  const modEl = document.getElementById('apiModelSelect');
+  if (!provEl || !modEl) return;
+  const list = API_MODEL_OPTIONS[provEl.value] || API_MODEL_OPTIONS.gemini;
+  modEl.innerHTML = '';
+  list.forEach(opt => {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    modEl.appendChild(o);
+  });
+}
+
+function onApiKeyInput(val) {
+  const provEl = document.getElementById('apiProviderSelect');
+  if (!provEl || !val) return;
+  if (val.trim().startsWith('sk-orca-') && provEl.value !== 'orcarouter') {
+    provEl.value = 'orcarouter';
+    onApiProviderChange();
+  }
+}
+
+function _buildBiometricFormData(includeGeminiKey = false) {
+  const formData = new FormData();
+  formData.append('file', selectedFile);
+  if (selectedSideFile && currentMode === 'photo') {
+    formData.append('side_file', selectedSideFile);
+  }
+  const knownHeightVal = document.getElementById('knownHeightInput')?.value;
+  if (knownHeightVal && parseFloat(knownHeightVal) > 0) {
+    let hVal = parseFloat(knownHeightVal);
+    if (typeof currentUnitSystem !== 'undefined' && currentUnitSystem === 'in') hVal = hVal / 0.393701;
+    formData.append('known_height', hVal);
+  }
+  const knownWeightVal = document.getElementById('knownWeightInput')?.value;
+  if (knownWeightVal && parseFloat(knownWeightVal) > 0) {
+    let wVal = parseFloat(knownWeightVal);
+    if (typeof currentUnitSystem !== 'undefined' && currentUnitSystem === 'in') wVal = wVal / 2.20462;
+    formData.append('weight', wVal);
+  }
+  const clothingVal = document.getElementById('clothingSelect')?.value;
+  if (clothingVal) formData.append('clothing_type', clothingVal);
+  const genderVal = document.getElementById('genderSelect')?.value;
+  if (genderVal && genderVal !== 'auto') formData.append('gender', genderVal);
+  if (includeGeminiKey) {
+    const provEl = document.getElementById('apiProviderSelect');
+    const modEl = document.getElementById('apiModelSelect');
+    if (provEl) formData.append('provider', provEl.value);
+    if (modEl) formData.append('model', modEl.value);
+    const keyVal = document.getElementById('geminiApiKeyInput')?.value?.trim();
+    if (keyVal) formData.append('api_key', keyVal);
+  }
+  return formData;
+}
+
+async function fetchProviderColumn(colKey) {
+  if (!selectedFile || currentMode !== 'photo') return null;
+  const spec = AI_COL_SPECS.find(s => s.key === colKey);
+  if (!spec) return null;
+
+  let fd;
+  let shortModel = spec.shortLabel || '';
+  if (colKey === 'gemini') {
+    const provEl = document.getElementById('apiProviderSelect');
+    const modEl = document.getElementById('apiModelSelect');
+    const colHdr = document.getElementById(spec.hdrId);
+    if (colHdr && modEl) {
+      const pLbl = provEl?.value === 'orcarouter' ? 'Orca' : (provEl?.value === 'flaqai' ? 'Flaq' : 'Gemini');
+      colHdr.textContent = `${pLbl}: ${modEl.value.replace('models/', '').replace('-image-to-text', '')}`;
+    }
+    fd = _buildBiometricFormData(true);
+  } else {
+    fd = _buildBiometricFormData(false);
+    fd.append('provider', spec.provider);
+    const chosenModel = (spec.modelElId ? document.getElementById(spec.modelElId)?.value?.trim() : null) || spec.model || spec.defaultModel;
+    if (chosenModel) fd.append('model', chosenModel);
+    const keyVal = spec.keyInputId ? document.getElementById(spec.keyInputId)?.value?.trim() : '';
+    if (keyVal) fd.append('api_key', keyVal);
+    if (spec.baseUrlElId) {
+      const bUrl = document.getElementById(spec.baseUrlElId)?.value?.trim();
+      if (bUrl) fd.append('base_url', bUrl);
+    }
+    shortModel = shortModel || (chosenModel || '').split('/').pop().replace(':free', '').replace('-image-to-text', '');
+    if (spec.hdrId && spec.hdrPrefix) {
+      const colHdr = document.getElementById(spec.hdrId);
+      if (colHdr) colHdr.textContent = `${spec.hdrPrefix}: ${shortModel}`;
+    }
+  }
+
+  aiColState[colKey].status = 'loading...';
+  renderDatasetEvaluationTable();
+  try {
+    const res = await fetch('/api/measure/gemini', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (res.ok && data.success && data.measurements) {
+      aiColState[colKey].meas = data.measurements;
+      const doneName = shortModel || data.model || spec.noteLabel;
+      aiColState[colKey].status = `${doneName} (${data.elapsed_s || '?'}s)`;
+    } else {
+      aiColState[colKey].meas = null;
+      aiColState[colKey].status = data.message || `${spec.noteLabel} error`;
+    }
+  } catch (err) {
+    aiColState[colKey].meas = null;
+    aiColState[colKey].status = `${spec.noteLabel} request failed`;
+  }
+  renderDatasetEvaluationTable();
+  return aiColState[colKey].meas;
+}
+
+async function runProviderOnly(colKey) {
+  if (!selectedFile || currentMode !== 'photo') return;
+  const spec = AI_COL_SPECS.find(s => s.key === colKey);
+  if (!spec) return;
+  const btn = document.getElementById(spec.btnId);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Running...';
+  }
+  document.getElementById('emptyState').classList.add('hidden');
+  document.getElementById('resultsContent').classList.remove('hidden');
+  document.getElementById('btnExport').disabled = false;
+  if (!currentMeasurements) {
+    const rb = document.getElementById('renderBox');
+    if (rb) rb.classList.add('hidden');
+  }
+  const meas = await fetchProviderColumn(colKey);
+  if (meas && !currentMeasurements) {
+    refreshMetricDisplays(meas);
+  } else if (!meas && aiColState[colKey].status) {
+    alert(aiColState[colKey].status);
+  }
+  const evalCard = document.getElementById('datasetEvalCard');
+  if (evalCard) evalCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = spec.btnHtml;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+}
+
+const runGeminiOnly = () => runProviderOnly('gemini');
+const runGroqOnly = () => runProviderOnly('groq');
+const runOpenRouterOnly = () => runProviderOnly('openrouter');
+const runOmniOnly = () => runProviderOnly('omni');
+const runOmniRouterOnly = () => runProviderOnly('omnirouter');
 
 // Run Analysis API Call
 async function runAnalysis() {
@@ -214,6 +536,11 @@ async function runAnalysis() {
   const progressPercent = document.getElementById('progressPercent');
   const progressBarFill = document.getElementById('progressBarFill');
   const btnAnalyze = document.getElementById('btnAnalyze');
+
+  _resetAllAiCols();
+  const aiPromises = (currentMode === 'photo')
+    ? AI_COL_SPECS.map(s => document.getElementById(s.checkboxId)?.checked ? fetchProviderColumn(s.key) : Promise.resolve(null))
+    : [];
 
   loader.classList.remove('hidden');
   btnAnalyze.disabled = true;
@@ -318,10 +645,11 @@ async function runAnalysis() {
     loaderStatus.textContent = '✅ 3D Body Sizing Complete!';
     loaderSub.textContent = `All measurements extracted in ${elapsedSeconds}s`;
 
-    setTimeout(() => {
+    setTimeout(async () => {
       loader.classList.add('hidden');
       btnAnalyze.disabled = false;
       displayResults(data);
+      await Promise.all(aiPromises);
     }, 600);
 
   } catch (err) {
@@ -369,9 +697,12 @@ function init3DViewer() {
   
   if (controls3D) {
     controls3D.enableDamping = true;
-    controls3D.dampingFactor = 0.05;
+    controls3D.dampingFactor = 0.08;
+    controls3D.rotateSpeed = 0.65;
+    controls3D.zoomSpeed = 0.50;
+    controls3D.panSpeed = 0.65;
     controls3D.screenSpacePanning = true;
-    controls3D.minDistance = 0.5;
+    controls3D.minDistance = 0.8;
     controls3D.maxDistance = 6.0;
   }
 
@@ -423,13 +754,21 @@ function render3DMesh(vertices, faces) {
   }
 
   const geometry = new THREE.BufferGeometry();
+
+  // Auto-detect cm vs meter scale so oversized meshes never swallow the camera
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < vertices.length; i++) {
+    if (vertices[i][1] < minY) minY = vertices[i][1];
+    if (vertices[i][1] > maxY) maxY = vertices[i][1];
+  }
+  meshScaleFactor = (maxY - minY) > 10.0 ? 0.01 : 1.0;
   
   // Flatten vertices with standard Three.js Upright Orientation (Head UP, Feet DOWN)
   const flatVerts = new Float32Array(vertices.length * 3);
   for (let i = 0; i < vertices.length; i++) {
-    flatVerts[i * 3] = vertices[i][0];
-    flatVerts[i * 3 + 1] = -vertices[i][1]; // Invert Y so head is at +Y (top) and feet at -Y (bottom)
-    flatVerts[i * 3 + 2] = -vertices[i][2]; // Face camera
+    flatVerts[i * 3] = vertices[i][0] * meshScaleFactor;
+    flatVerts[i * 3 + 1] = -vertices[i][1] * meshScaleFactor; // Invert Y so head is at +Y (top) and feet at -Y (bottom)
+    flatVerts[i * 3 + 2] = -vertices[i][2] * meshScaleFactor; // Face camera
   }
   geometry.setAttribute('position', new THREE.BufferAttribute(flatVerts, 3));
 
@@ -448,8 +787,12 @@ function render3DMesh(vertices, faces) {
   // Capture AABB center before centering — ring points use the same raw coordinate space
   geometry.computeBoundingBox();
   const _bbCenter = new THREE.Vector3();
+  const _bbSize = new THREE.Vector3();
   geometry.boundingBox.getCenter(_bbCenter);
+  geometry.boundingBox.getSize(_bbSize);
   meshCenterOffset = { x: _bbCenter.x, y: _bbCenter.y, z: _bbCenter.z };
+  const maxDim = Math.max(_bbSize.x, _bbSize.y, _bbSize.z, 1.0);
+  defaultCameraZ = Math.max(2.2, Math.min(4.5, maxDim * 1.45));
 
   geometry.center();
   applyThermalHeatmapColors(geometry);
@@ -510,14 +853,20 @@ function renderIsolineRings(rings) {
     const pts = ring.points;
     if (!pts || pts.length < 3) return;
 
+    let maxAbs = 0;
+    for (let i = 0; i < pts.length; i++) {
+      maxAbs = Math.max(maxAbs, Math.abs(pts[i][0]), Math.abs(pts[i][1]), Math.abs(pts[i][2]));
+    }
+    const ringScale = maxAbs > 10.0 ? 0.01 : 1.0;
+
     const positions = new Float32Array(pts.length * 3);
     let sumX = 0, sumY = 0, sumZ = 0;
 
     for (let i = 0; i < pts.length; i++) {
-      // Apply same transform as mesh vertices: invert Y and Z, then subtract AABB center
-      const tx = pts[i][0] - cx;
-      const ty = (-pts[i][1]) - cy;
-      const tz = (-pts[i][2]) - cz;
+      // Apply same transform as mesh vertices: scale, invert Y and Z, then subtract AABB center
+      const tx = pts[i][0] * ringScale - cx;
+      const ty = (-pts[i][1] * ringScale) - cy;
+      const tz = (-pts[i][2] * ringScale) - cz;
       positions[i * 3]     = tx;
       positions[i * 3 + 1] = ty;
       positions[i * 3 + 2] = tz;
@@ -551,77 +900,179 @@ function renderIsolineRings(rings) {
     // HTML label element
     const centroid = new THREE.Vector3(sumX / pts.length, sumY / pts.length, sumZ / pts.length);
     if (labelContainer) {
+      const shortName = ring.name.replace(' Circumf', '');
       const el = document.createElement('div');
       el.className = 'body-label-overlay';
       el.dataset.key = ring.key;
       el.innerHTML =
-        `<span class="bl-dot" style="background:${ring.color};box-shadow:0 0 6px ${ring.color}"></span>` +
-        `<span class="bl-text">${ring.name}</span>`;
+        `<span class="bl-dot" style="background:${ring.color};box-shadow:0 0 4px ${ring.color}"></span>` +
+        `<span class="bl-text">${shortName}</span>`;
       el.style.borderColor = ring.color;
-      el.style.opacity = '0';
-      el.style.transition = 'opacity 0.4s';
+      el.style.opacity = isLabels3D ? '1' : '0';
       labelContainer.appendChild(el);
 
-      // Fade in after a short delay
-      setTimeout(() => { if (el.parentNode) el.style.opacity = '1'; }, 200);
+      isolineLabelsData.push({ key: ring.key, name: shortName, side: 'right', color: ring.color, centroid, el });
+    }
+  });
+}
 
-      isolineLabelsData.push({ key: ring.key, name: ring.name, color: ring.color, centroid, el });
+function toggleLabels3D() {
+  isLabels3D = !isLabels3D;
+  const btn = document.getElementById('btnLabels3D');
+  if (btn) btn.classList.toggle('active', isLabels3D);
+  const container = document.getElementById('body-label-container');
+  if (container) {
+    container.style.display = isLabels3D ? '' : 'none';
+  }
+}
+
+function renderLandmarkMarkers(markers) {
+  if (!scene3D || !markers || markers.length === 0) return;
+
+  let labelContainer = document.getElementById('body-label-container');
+  if (!labelContainer) {
+    const canvasParent = document.getElementById('webglCanvas')?.parentElement;
+    if (canvasParent) {
+      labelContainer = document.createElement('div');
+      labelContainer.id = 'body-label-container';
+      canvasParent.appendChild(labelContainer);
+    }
+  }
+
+  const cx = meshCenterOffset.x;
+  const cy = meshCenterOffset.y;
+  const cz = meshCenterOffset.z;
+  const sphereGeo = new THREE.SphereGeometry(0.006, 10, 10);
+
+  markers.forEach(marker => {
+    const pts = marker.points;
+    if (!pts || pts.length === 0) return;
+
+    const col = new THREE.Color(marker.color || '#38bdf8');
+    let maxAbs = 0;
+    for (let i = 0; i < pts.length; i++) {
+      maxAbs = Math.max(maxAbs, Math.abs(pts[i][0]), Math.abs(pts[i][1]), Math.abs(pts[i][2]));
+    }
+    const mScale = maxAbs > 10.0 ? 0.01 : 1.0;
+    const transformed = pts.map(p => new THREE.Vector3(p[0] * mScale - cx, (-p[1] * mScale) - cy, (-p[2] * mScale) - cz));
+
+    const dotMat = new THREE.MeshBasicMaterial({ color: col, depthTest: false });
+    transformed.forEach(vPos => {
+      const dot = new THREE.Mesh(sphereGeo, dotMat);
+      dot.position.copy(vPos);
+      dot.renderOrder = 20;
+      scene3D.add(dot);
+      isolineRings3D.push(dot);
+    });
+
+    if (transformed.length >= 2) {
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(transformed);
+      const lineMat = new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.95 });
+      const line = new THREE.Line(lineGeo, lineMat);
+      line.renderOrder = 19;
+      scene3D.add(line);
+      isolineRings3D.push(line);
+    }
+
+    const mid = new THREE.Vector3();
+    transformed.forEach(p => mid.add(p));
+    mid.divideScalar(transformed.length);
+
+    if (labelContainer) {
+      const el = document.createElement('div');
+      el.className = 'body-label-overlay';
+      el.dataset.key = marker.key;
+      el.innerHTML =
+        `<span class="bl-dot" style="background:${marker.color};box-shadow:0 0 4px ${marker.color}"></span>` +
+        `<span class="bl-text">${marker.name}</span>`;
+      el.style.borderColor = marker.color;
+      el.style.opacity = isLabels3D ? '1' : '0';
+      labelContainer.appendChild(el);
+      isolineLabelsData.push({ key: marker.key, name: marker.name, side: 'left', color: marker.color, centroid: mid, el });
     }
   });
 }
 
 /**
  * Projects each ring centroid from 3D world space to 2D canvas coordinates
- * and repositions the corresponding HTML label element. Called every frame.
+ * and repositions the corresponding HTML label element without vertical overlap.
  */
 function updateBodyLabelPositions() {
-  if (!camera3D || !renderer3D || isolineLabelsData.length === 0) return;
+  if (!camera3D || !renderer3D || isolineLabelsData.length === 0 || !isLabels3D) return;
   const canvas = renderer3D.domElement;
   const rect = canvas.getBoundingClientRect();
   const container = document.getElementById('body-label-container');
-  if (!container) return;
+  if (!container || rect.width === 0 || rect.height === 0) return;
 
-  // Temporary vector for projection
   const tempV = new THREE.Vector3();
+  const leftItems = [];
+  const rightItems = [];
 
   isolineLabelsData.forEach(d => {
     if (!d.el || !d.centroid) return;
     tempV.copy(d.centroid);
-    tempV.project(camera3D);  // NDC: [-1..1, -1..1]
-
-    // Map NDC to container-relative pixel coords
-    const x = (tempV.x * 0.5 + 0.5) * rect.width;
-    const y = (-tempV.y * 0.5 + 0.5) * rect.height;
-
-    // Hide if behind the camera
+    tempV.project(camera3D);
     if (tempV.z > 1.0) {
       d.el.style.display = 'none';
       return;
     }
     d.el.style.display = '';
-    // Offset label to the right of the centroid with a small horizontal margin
-    d.el.style.left = (x + 12) + 'px';
-    d.el.style.top  = (y - 12) + 'px';
+    const x = (tempV.x * 0.5 + 0.5) * rect.width;
+    const y = (-tempV.y * 0.5 + 0.5) * rect.height;
+    const item = { d, x, y, w: d.el.offsetWidth || 72, h: d.el.offsetHeight || 16 };
+    if (d.side === 'left') leftItems.push(item);
+    else rightItems.push(item);
   });
+
+  const placeColumn = (items, isLeft) => {
+    items.sort((a, b) => a.y - b.y);
+    const minGap = 17;
+    let lastBottom = -Infinity;
+    items.forEach(item => {
+      let top = item.y - item.h / 2;
+      if (top < lastBottom) top = lastBottom;
+      top = Math.max(4, Math.min(rect.height - item.h - 4, top));
+      lastBottom = top + minGap;
+
+      let left = isLeft ? (item.x - item.w - 14) : (item.x + 14);
+      left = Math.max(4, Math.min(rect.width - item.w - 4, left));
+
+      item.d.el.style.left = left + 'px';
+      item.d.el.style.top = top + 'px';
+    });
+  };
+
+  placeColumn(leftItems, true);
+  placeColumn(rightItems, false);
+}
+
+function _scaleZoom3D(factor) {
+  if (!camera3D || !controls3D) return;
+  const offset = camera3D.position.clone().sub(controls3D.target);
+  const dist = offset.length();
+  const clamped = Math.max(controls3D.minDistance, Math.min(controls3D.maxDistance, dist * factor));
+  offset.setLength(clamped);
+  camera3D.position.copy(controls3D.target).add(offset);
+  controls3D.update();
 }
 
 function zoomIn3D() {
-  if (camera3D) {
-    camera3D.position.multiplyScalar(0.85);
-  }
+  _scaleZoom3D(0.90);
 }
 
 function zoomOut3D() {
-  if (camera3D) {
-    camera3D.position.multiplyScalar(1.18);
-  }
+  _scaleZoom3D(1.11);
 }
 
 function resetCamera3D() {
   if (camera3D && controls3D) {
-    camera3D.position.set(0, 0, 2.5);
+    const prevDamp = controls3D.enableDamping;
+    controls3D.enableDamping = false;
+    camera3D.position.set(0, 0, defaultCameraZ);
+    camera3D.up.set(0, 1, 0);
     controls3D.target.set(0, 0, 0);
     controls3D.update();
+    controls3D.enableDamping = prevDamp;
   }
 }
 
@@ -741,12 +1192,8 @@ function displayResults(data) {
     render3DMesh(data.mesh_3d.vertices, data.mesh_3d.faces);
   }
 
-  // Render Colored 3D Isoline Rings + Floating Labels
-  if (data.isoline_rings && data.isoline_rings.length > 0) {
-    renderIsolineRings(data.isoline_rings);
-  } else {
-    clearIsolineRings();
-  }
+  // Clear any 3D checkpoint markings / label overlays cleanly (mesh-only viewer)
+  clearIsolineRings();
 
   // Update Cross-Validation Engine Status
   if (data.validation) {
@@ -846,42 +1293,11 @@ function displayResults(data) {
     }
   }
 
-  // Display Clinical 3D Segmental Body Composition & InBody DEXA Metrics
-  const comp = data.body_composition;
-  if (comp && Object.keys(comp).length > 0) {
-    const compBox = document.getElementById('bodyCompositionCard');
-    if (compBox) compBox.classList.remove('hidden');
-
-    if (comp.body_fat_pct !== undefined) animateValue('compBodyFat', comp.body_fat_pct, '%');
-    if (comp.lean_muscle_kg !== undefined) animateValue('compLeanMass', comp.lean_muscle_kg, 'kg');
-    if (comp.mesh_volume_liters !== undefined) animateValue('compMeshVol', comp.mesh_volume_liters, 'L');
-    if (comp.bmi !== undefined) animateValue('compBmi', comp.bmi, '');
-    if (comp.weight_kg !== undefined) animateValue('compWeight', comp.weight_kg, 'kg');
-
-    const fatCatEl = document.getElementById('compFatCategory');
-    if (fatCatEl && comp.body_fat_pct !== undefined) {
-      const bf = comp.body_fat_pct;
-      if (bf < 14) fatCatEl.textContent = 'Athletic / Essential';
-      else if (bf < 24) fatCatEl.textContent = 'Fitness / Optimal';
-      else if (bf < 32) fatCatEl.textContent = 'Clinical Normative';
-      else fatCatEl.textContent = 'Elevated Adiposity';
-    }
-
-    const bmiCatEl = document.getElementById('compBmiCategory');
-    if (bmiCatEl && comp.bmi !== undefined) {
-      const b = comp.bmi;
-      if (b < 18.5) bmiCatEl.textContent = 'Underweight (kg/m²)';
-      else if (b < 25) bmiCatEl.textContent = 'Normal Range (kg/m²)';
-      else if (b < 30) bmiCatEl.textContent = 'Overweight (kg/m²)';
-      else bmiCatEl.textContent = 'Obese Class (kg/m²)';
-    }
-  }
-
   if (typeof lucide !== 'undefined') lucide.createIcons();
 
   refreshMetricDisplays();
 
-  if (currentGroundTruth) {
+  if (currentGroundTruth || currentMeasurements || _hasAnyAiMeas()) {
     renderDatasetEvaluationTable();
   }
 }
@@ -921,19 +1337,19 @@ function setUnitSystem(unit) {
   });
 
   // Re-render metric cards with converted numbers
-  if (currentMeasurements) {
+  if (currentMeasurements || _hasAnyAiMeas()) {
     refreshMetricDisplays();
   }
 
   // Re-render dataset evaluation table
-  if (currentGroundTruth && currentMeasurements) {
+  if (currentGroundTruth || currentMeasurements || _hasAnyAiMeas()) {
     renderDatasetEvaluationTable();
   }
 }
 
-function refreshMetricDisplays() {
-  if (!currentMeasurements) return;
-  const m = currentMeasurements;
+function refreshMetricDisplays(overrideMeasurements = null) {
+  const m = overrideMeasurements || _firstAvailableMeas();
+  if (!m) return;
   const u = 'cm'; // Standardized strictly to dataset metric unit
 
   animateValue('mHeight',     m['height'] || m['stature_cm'],           u);
@@ -1111,6 +1527,8 @@ async function loadBenchmarkPreset(subId) {
 
     currentGroundTruth = subData.measurements;
     currentSubjectId = sId;
+    currentMeasurements = null;
+    _resetAllAiCols();
 
     // 2. Update Dataset Subject Banner
     const banner = document.getElementById('datasetSubjectBanner');
@@ -1173,8 +1591,11 @@ async function loadBenchmarkPreset(subId) {
       else gSelect.value = 'auto';
     }
 
-    const btnAnalyze = document.getElementById('btnAnalyze');
-    if (btnAnalyze) btnAnalyze.disabled = false;
+    ['btnAnalyze', ...AI_COL_SPECS.map(s => s.btnId)].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = false;
+    });
+    updateInputReadiness();
 
     console.log(`[Dataset] Subject ${sId} loaded with ground truth (cm/kg)`);
   } catch (err) {
@@ -1182,7 +1603,7 @@ async function loadBenchmarkPreset(subId) {
   }
 }
 
-// === Dataset Ground-Truth vs AI Model Verification Table ===
+// === Dataset Ground-Truth vs SAM 3D vs All AI Providers Comparison Table ===
 function renderDatasetEvaluationTable() {
   const evalCard = document.getElementById('datasetEvalCard');
   const tbody = document.getElementById('evalTableBody');
@@ -1190,16 +1611,22 @@ function renderDatasetEvaluationTable() {
   const maeEl = document.getElementById('evalOverallMae');
   const metaEl = document.getElementById('evalSubjectMeta');
 
-  if (!evalCard || !tbody || !currentGroundTruth || !currentMeasurements) return;
+  if (!evalCard || !tbody || (!currentGroundTruth && !currentMeasurements && !_hasAnyAiMeas() && !AI_COL_SPECS.some(s => aiColState[s.key].status))) return;
 
   evalCard.classList.remove('hidden');
 
-  if (metaEl && currentSubjectId !== null) {
-    metaEl.textContent = `Subject ${currentSubjectId} Benchmark Validation (Units: ${currentUnitSystem === 'in' ? 'Inches' : 'Centimeters'})`;
+  const unitName = currentUnitSystem === 'in' ? 'Inches' : 'Centimeters';
+  if (metaEl) {
+    const subPrefix = currentSubjectId !== null ? `Subject ${currentSubjectId} Benchmark` : 'Custom Photo Comparison';
+    const notes = AI_COL_SPECS
+      .filter(s => aiColState[s.key].status)
+      .map(s => ` · ${s.noteLabel}: ${aiColState[s.key].status}`)
+      .join('');
+    metaEl.textContent = `${subPrefix} (Units: ${unitName})${notes}`;
   }
 
   const metricDefs = [
-    { key: 'height',                      label: 'Total Height (Stature)',  truthKey: 'height' },
+    { key: 'height',                      label: 'Total Height',            truthKey: 'height' },
     { key: 'shoulder_width_cm',          label: 'Shoulder Width',          truthKey: 'shoulder_width_cm' },
     { key: 'chest_circumference_cm',     label: 'Chest Circumference',     truthKey: 'chest_circumference_cm' },
     { key: 'under_chest_circumference_cm',label: 'Under-Chest (Band)',      truthKey: 'under_chest_circumference_cm' },
@@ -1214,79 +1641,119 @@ function renderDatasetEvaluationTable() {
     { key: 'neck_circumference_cm',      label: 'Neck Circumference',      truthKey: 'neck_circumference_cm' },
   ];
 
-  let totalAcc = 0;
-  let totalAbsErr = 0;
-  let count = 0;
   let html = '';
 
   const scale = currentUnitSystem === 'in' ? 0.393701 : 1.0;
   const unitLabel = currentUnitSystem;
 
+  const _accBadge = (predCm, hasPred, truthCm, hasTruth, isTbr, accBucket) => {
+    if (!hasTruth || !hasPred) return '<span style="color:#64748b;">--</span>';
+    const errCm = Math.abs(predCm - truthCm);
+    const deltaDisp = (predCm - truthCm) * scale;
+    const acc = Math.max(0, 100 - (errCm / truthCm) * 100);
+    if (!isTbr) { accBucket.acc += acc; accBucket.err += errCm; accBucket.n++; }
+    const dCls = errCm <= 2.0 ? 'good' : (errCm <= 5.0 ? 'moderate' : 'warning');
+    const aCls = acc >= 95 ? 'high' : (acc >= 90 ? 'medium' : 'low');
+    return `<span class="eval-delta-val ${dCls}">${deltaDisp > 0 ? '+' : ''}${deltaDisp.toFixed(1)}</span> <span class="eval-acc-badge ${aCls}">${acc.toFixed(1)}%</span>`;
+  };
+
+  const samB = { acc: 0, err: 0, n: 0 };
+  const colBuckets = {};
+  AI_COL_SPECS.forEach(s => { colBuckets[s.key] = { acc: 0, err: 0, n: 0 }; });
+
   metricDefs.forEach(item => {
-    let rawTruth = currentGroundTruth[item.truthKey];
-    if (rawTruth === undefined && item.truthKey === 'height') {
+    let rawTruth = currentGroundTruth ? currentGroundTruth[item.truthKey] : undefined;
+    if (rawTruth === undefined && currentGroundTruth && item.truthKey === 'height') {
       rawTruth = currentGroundTruth['height_cm'];
     }
+    const isTbr = typeof rawTruth === 'string' && rawTruth.includes('_tbr');
     if (typeof rawTruth === 'string') {
       rawTruth = rawTruth.replace('_tbr', '').trim();
     }
     const truthCm = parseFloat(rawTruth);
-    const predCm = parseFloat(currentMeasurements[item.key]);
+    const hasTruth = !isNaN(truthCm) && truthCm > 0;
 
-    if (!isNaN(truthCm) && truthCm > 0 && !isNaN(predCm) && predCm > 0) {
-      const truthDisp = truthCm * scale;
-      const predDisp = predCm * scale;
-      const deltaDisp = predDisp - truthDisp;
-      const absErrCm = Math.abs(predCm - truthCm);
-      const acc = Math.max(0, 100 - (absErrCm / truthCm) * 100);
+    const samCm = currentMeasurements ? parseFloat(currentMeasurements[item.key]) : NaN;
+    const hasSam = !isNaN(samCm) && samCm > 0;
 
-      totalAcc += acc;
-      totalAbsErr += absErrCm;
-      count++;
+    let anyColVal = false;
+    const colVals = AI_COL_SPECS.map(s => {
+      const mObj = aiColState[s.key].meas;
+      const cm = mObj ? parseFloat(mObj[item.key]) : NaN;
+      const ok = !isNaN(cm) && cm > 0;
+      if (ok) anyColVal = true;
+      return { spec: s, cm, ok, st: aiColState[s.key].status };
+    });
 
-      const deltaClass = absErrCm <= 2.0 ? 'good' : (absErrCm <= 5.0 ? 'moderate' : 'warning');
-      const accBadgeClass = acc >= 95 ? 'high' : (acc >= 90 ? 'medium' : 'low');
-      const sign = deltaDisp > 0 ? '+' : '';
+    if (!hasTruth && !hasSam && !anyColVal) return;
 
-      html += `
-        <tr class="eval-row">
-          <td class="eval-metric-name">${item.label}</td>
-          <td class="eval-truth-val">${truthDisp.toFixed(1)} <small>${unitLabel}</small></td>
-          <td class="eval-pred-val">${predDisp.toFixed(1)} <small>${unitLabel}</small></td>
-          <td class="eval-delta-val ${deltaClass}">${sign}${deltaDisp.toFixed(1)} <small>${unitLabel}</small></td>
-          <td style="text-align: right;"><span class="eval-acc-badge ${accBadgeClass}">${acc.toFixed(1)}%</span></td>
-        </tr>
-      `;
-    }
+    const truthCell = hasTruth
+      ? `${(truthCm * scale).toFixed(1)} <small>${unitLabel}</small>${isTbr ? '<span title="To be reviewed" style="color:#f59e0b;">*</span>' : ''}`
+      : '<span style="color:#64748b;">--</span>';
+
+    const samCell = hasSam
+      ? `${(samCm * scale).toFixed(1)} <small>${unitLabel}</small>`
+      : '<span style="color:#64748b;">--</span>';
+
+    const samAccHtml = _accBadge(samCm, hasSam, truthCm, hasTruth, isTbr, samB);
+
+    const valCellsHtml = colVals.map(({ spec, cm, ok, st }) => {
+      const inner = ok
+        ? `<strong style="color:${spec.valColor};">${(cm * scale).toFixed(1)}</strong> <small>${unitLabel}</small>`
+        : (st === 'loading...' ? `<span style="color:${spec.spinColor};font-size:0.75rem;">...</span>` : '<span style="color:#64748b;">--</span>');
+      return `<td class="eval-pred-val" style="padding:6px 6px; background:${spec.bg};">${inner}</td>`;
+    }).join('');
+
+    const accCellsHtml = colVals.map(({ spec, cm, ok }, idx) => {
+      const badge = _accBadge(cm, ok, truthCm, hasTruth, isTbr, colBuckets[spec.key]);
+      const align = idx === colVals.length - 1 ? 'text-align: right; ' : '';
+      return `<td style="padding:6px 6px; ${align}white-space: nowrap; background:${spec.bg};">${badge}</td>`;
+    }).join('');
+
+    html += `
+      <tr class="eval-row">
+        <td class="eval-metric-name" style="padding:6px 6px;">${item.label}</td>
+        <td class="eval-truth-val" style="padding:6px 6px;">${truthCell}</td>
+        <td class="eval-pred-val" style="padding:6px 6px;">${samCell}</td>
+        ${valCellsHtml}
+        <td style="padding:6px 6px; white-space: nowrap;">${samAccHtml}</td>
+        ${accCellsHtml}
+      </tr>
+    `;
   });
 
   tbody.innerHTML = html;
 
-  if (count > 0) {
-    const meanAcc = totalAcc / count;
-    const meanErr = (totalAbsErr / count) * scale;
-    if (accEl) accEl.textContent = `${meanAcc.toFixed(1)}%`;
-    if (maeEl) maeEl.textContent = `±${meanErr.toFixed(1)} ${unitLabel}`;
-  }
+  if (accEl) accEl.textContent = samB.n > 0 ? `${(samB.acc / samB.n).toFixed(1)}%` : '--%';
+  if (maeEl) maeEl.textContent = samB.n > 0 ? `±${((samB.err / samB.n) * scale).toFixed(1)} ${unitLabel}` : `-- ${unitLabel}`;
+  AI_COL_SPECS.forEach(s => {
+    const b = colBuckets[s.key];
+    const aEl = document.getElementById(s.accId);
+    const mEl = document.getElementById(s.maeId);
+    if (aEl) aEl.textContent = b.n > 0 ? `${(b.acc / b.n).toFixed(1)}%` : '--%';
+    if (mEl) mEl.textContent = b.n > 0 ? `±${((b.err / b.n) * scale).toFixed(1)} ${unitLabel}` : `-- ${unitLabel}`;
+  });
 }
 
 // Export Comprehensive Biometric & Body Composition Data Report
 function exportData() {
-  if (!currentMeasurements) return;
+  const baseM = _firstAvailableMeas();
+  if (!baseM) return;
+  const src = currentMeasurements || {};
   const datasetFormat = {
-    arm_length_cm: String(currentMeasurements['arm_length_cm'] || ''),
-    chest_circumference_cm: String(currentMeasurements['chest_circumference_cm'] || ''),
-    front_build_cm: String(currentMeasurements['front_build_cm'] || ''),
-    hips_circumference_cm: String(currentMeasurements['hips_circumference_cm'] || ''),
-    leg_length_cm: String(currentMeasurements['leg_length_cm'] || ''),
-    neck_circumference_cm: String(currentMeasurements['neck_circumference_cm'] || ''),
-    neck_waist_length_front_cm: String(currentMeasurements['neck_waist_length_front_cm'] || ''),
-    pelvis_circumference_cm: String(currentMeasurements['pelvis_circumference_cm'] || ''),
-    shoulder_width_cm: String(currentMeasurements['shoulder_width_cm'] || ''),
-    thigh_circumference_cm: String(currentMeasurements['thigh_circumference_cm'] || ''),
-    under_chest_circumference_cm: String(currentMeasurements['under_chest_circumference_cm'] || ''),
-    waist_circumference_cm: String(currentMeasurements['waist_circumference_cm'] || ''),
-    height: String(currentMeasurements['height'] || currentMeasurements['stature_cm'] || ''),
+    arm_length_cm: String(src['arm_length_cm'] || ''),
+    chest_circumference_cm: String(src['chest_circumference_cm'] || ''),
+    front_build_cm: String(src['front_build_cm'] || ''),
+    hips_circumference_cm: String(src['hips_circumference_cm'] || ''),
+    leg_length_cm: String(src['leg_length_cm'] || ''),
+    neck_circumference_cm: String(src['neck_circumference_cm'] || ''),
+    neck_waist_length_front_cm: String(src['neck_waist_length_front_cm'] || ''),
+    pelvis_circumference_cm: String(src['pelvis_circumference_cm'] || ''),
+    shoulder_width_cm: String(src['shoulder_width_cm'] || ''),
+    thigh_circumference_cm: String(src['thigh_circumference_cm'] || ''),
+    under_chest_circumference_cm: String(src['under_chest_circumference_cm'] || ''),
+    waist_circumference_cm: String(src['waist_circumference_cm'] || ''),
+    height: String(src['height'] || src['stature_cm'] || ''),
     weight: String(document.getElementById('knownWeightInput')?.value || (currentGroundTruth?.weight || '')),
     gender: String(document.getElementById('genderSelect')?.value || (currentGroundTruth?.gender || '')),
     age: String(currentGroundTruth?.age || ''),
@@ -1305,6 +1772,9 @@ function exportData() {
     clinical_body_composition: currentBodyComp || {},
     validation_audit: currentValidation || {}
   };
+  AI_COL_SPECS.forEach(s => {
+    reportPayload[s.exportKey] = aiColState[s.key].meas || {};
+  });
   const jsonStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(reportPayload, null, 2));
   const downloadAnchor = document.createElement('a');
   downloadAnchor.setAttribute("href", jsonStr);

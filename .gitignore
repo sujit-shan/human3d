@@ -64,3 +64,7 @@ inspect_mesh.py
 test_validation_engine.py
 compute_offsets.py
 
+# Rust Build Artifacts
+target/
+rust_pipeline/target/
+

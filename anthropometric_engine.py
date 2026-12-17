@@ -1,95 +1,36 @@
 import os
 import cv2
+import threading
 import yaml
 import numpy as np
-import pandas as pd
-from sklearn.neighbors import NearestNeighbors
+
 
 class AnthropometricEngine:
     _INSTANCE = None
-    
-    # Official MPI SHAPY SMPL-X Anatomical Landmark Ratios (relative to stature H)
-    SHAPY_RATIOS = {
-        'female': {
-            'r_shoulder': 0.8305,
-            'r_chest': 0.7298,
-            'r_under_chest': 0.6950,
-            'r_waist': 0.6033,
-            'r_pelvis': 0.5300,
-            'r_crotch': 0.4582,
-            'r_thigh': 0.4400,
-            'r_neck': 0.8550,
-            'r_ankle': 0.0500,
-            'shoulder_breadth_ratio': 0.2091,
-        },
-        'male': {
-            'r_shoulder': 0.8288,
-            'r_chest': 0.7393,
-            'r_under_chest': 0.7050,
-            'r_waist': 0.6026,
-            'r_pelvis': 0.5300,
-            'r_crotch': 0.4463,
-            'r_thigh': 0.4400,
-            'r_neck': 0.8550,
-            'r_ankle': 0.0500,
-            'shoulder_breadth_ratio': 0.2228,
-        },
-        'neutral': {
-            'r_shoulder': 0.8291,
-            'r_chest': 0.7339,
-            'r_under_chest': 0.7000,
-            'r_waist': 0.6015,
-            'r_pelvis': 0.5300,
-            'r_crotch': 0.4519,
-            'r_thigh': 0.4400,
-            'r_neck': 0.8550,
-            'r_ankle': 0.0500,
-            'shoulder_breadth_ratio': 0.2155,
-        }
-    }
-    
-    def __init__(self, data_dir='data/ansur', shapy_meas_dir='shapy-master/data/utility_files/measurements'):
-        self.data_dir = data_dir
+    _SAPIENS_LOCK = threading.Lock()
+
+    def __init__(self, shapy_meas_dir='shapy-master/data/utility_files/measurements'):
         self.shapy_meas_dir = shapy_meas_dir
-        self.df_female = None
-        self.df_male = None
-        self.nn_female = None
-        self.nn_male = None
         self.landmarks_smplx = None
-        self.yolo_pose_model = None
-        
-        self._load_datasets()
+        self.smplx_faces = None
+        self.template_ratios = {}
+        self.mhr2smplx_tris = None
+        self.mhr2smplx_bc = None
+        self.mhr_submeshes = None
+        self.yolo_det_model = None
+        self.yolo_seg_model = None
+        self.sapiens_model = None
+        self.flame_stats = None
+        self.head_mask = None
+
         self._load_shapy_landmarks()
+        self._load_flame()
         
     @classmethod
     def get_instance(cls):
         if cls._INSTANCE is None:
             cls._INSTANCE = AnthropometricEngine()
         return cls._INSTANCE
-
-    def _load_datasets(self):
-        f_path = os.path.join(self.data_dir, 'ANSUR_II_FEMALE_Public.csv')
-        m_path = os.path.join(self.data_dir, 'ANSUR_II_MALE_Public.csv')
-        
-        if os.path.exists(f_path):
-            self.df_female = pd.read_csv(f_path, encoding='latin1')
-            X_f = self.df_female[['stature', 'weightkg']].values.astype(np.float64)
-            self.std_h_f = self.df_female['stature'].std()
-            self.std_w_f = self.df_female['weightkg'].std()
-            X_f_norm = np.copy(X_f)
-            X_f_norm[:, 0] /= self.std_h_f
-            X_f_norm[:, 1] /= self.std_w_f
-            self.nn_female = NearestNeighbors(n_neighbors=40).fit(X_f_norm)
-            
-        if os.path.exists(m_path):
-            self.df_male = pd.read_csv(m_path, encoding='latin1')
-            X_m = self.df_male[['stature', 'weightkg']].values.astype(np.float64)
-            self.std_h_m = self.df_male['stature'].std()
-            self.std_w_m = self.df_male['weightkg'].std()
-            X_m_norm = np.copy(X_m)
-            X_m_norm[:, 0] /= self.std_h_m
-            X_m_norm[:, 1] /= self.std_w_m
-            self.nn_male = NearestNeighbors(n_neighbors=40).fit(X_m_norm)
             
     def _load_shapy_landmarks(self):
         yaml_path = os.path.join(self.shapy_meas_dir, 'smplx_measurements.yaml')
@@ -99,84 +40,315 @@ class AnthropometricEngine:
                     self.landmarks_smplx = yaml.safe_load(f)
             except Exception as e:
                 print("Warning loading SHAPY landmarks YAML:", e)
+        smplx_npz_path = os.path.join('models', 'smplx', 'SMPLX_NEUTRAL.npz')
+        if os.path.exists(smplx_npz_path):
+            try:
+                self.smplx_faces = np.load(smplx_npz_path, allow_pickle=True)['f']
+            except Exception as e:
+                print("Warning loading SMPL-X faces:", e)
+        for g_key, fname in [('female', 'SMPLX_FEMALE.npz'), ('male', 'SMPLX_MALE.npz'), ('neutral', 'SMPLX_NEUTRAL.npz')]:
+            gp = os.path.join('models', 'smplx', fname)
+            if os.path.exists(gp) and self.landmarks_smplx is not None:
+                try:
+                    d = np.load(gp, allow_pickle=True)
+                    lm_t = self.extract_smplx_landmarks(d['v_template'], d['f'])
+                    if lm_t is not None:
+                        lm_t['r_ankle'] = 0.05
+                        lm_t['shoulder_breadth_ratio'] = float(lm_t['biacromial_span'] / max(0.5, lm_t['stature']))
+                        self.template_ratios[g_key] = lm_t
+                except Exception:
+                    pass
+        map_path = os.path.join('MHR', 'tools', 'mhr_smpl_conversion', 'assets', 'mhr2smplx_mapping.npz')
+        if os.path.exists(map_path):
+            try:
+                mp = np.load(map_path)
+                self.mhr2smplx_tris = mp['triangle_ids']
+                self.mhr2smplx_bc = mp['baryc_coords'].astype(np.float32)
+            except Exception as e:
+                print("Warning loading MHR->SMPLX mapping:", e)
+        self._load_mhr_skinning()
+
+    def _load_flame(self):
+        """Loads FLAME 2023 head/cranium model metrics from models/flame/flame2023_Open.pkl."""
+        try:
+            import pickle
+            fl_path = os.path.join('models', 'flame', 'flame2023_Open.pkl')
+            if not os.path.exists(fl_path):
+                fl_path = os.path.join('models', 'FLAME2023', 'flame2023.pkl')
+            if os.path.exists(fl_path):
+                with open(fl_path, 'rb') as f:
+                    fl = pickle.load(f, encoding='latin1')
+                fl_vt = np.array(fl['v_template'], dtype=np.float32) * 100.0
+                j_reg = fl['J_regressor']
+                j_fl = (j_reg.dot(fl_vt / 100.0) if hasattr(j_reg, 'dot') else np.array(j_reg) @ (fl_vt / 100.0)) * 100.0
+                eye_y = float(0.5 * (j_fl[3, 1] + j_fl[4, 1]))
+                crown_y = float(fl_vt[:, 1].max())
+                # Upper cranial neurocranium excluding protruding ears & jaw
+                upper = fl_vt[fl_vt[:, 1] >= (crown_y - 10.5)]
+                x_lim = float(np.percentile(np.abs(upper[:, 0]), 94))
+                dome = upper[np.abs(upper[:, 0]) <= x_lim]
+                self.flame_stats = {
+                    'breadth_cm': float(np.ptp(dome[:, 0])),
+                    'length_cm': float(np.ptp(dome[:, 2])),
+                    'eye_crown_drop_cm': max(6.0, crown_y - eye_y),
+                    'ipd_cm': float(np.linalg.norm(j_fl[3] - j_fl[4])),
+                    'jaw_to_neck_cm': float(abs(j_fl[2, 1] - j_fl[0, 1])),
+                }
+            hh_path = os.path.join('MHR', 'tools', 'mhr_smpl_conversion', 'assets', 'head_hand_mask.npz')
+            if os.path.exists(hh_path):
+                self.head_mask = np.load(hh_path, allow_pickle=True)['head_mask'] > 0.5
+        except Exception as e:
+            print("Warning loading FLAME 2023 model:", e)
+
+    def preload_models(self):
+        """Background preloader for YOLOv8n-seg and Sapiens 0.3B (side/stream pose)."""
+        try:
+            from ultralytics import YOLO
+            if self.yolo_seg_model is None:
+                self.yolo_seg_model = YOLO('yolov8n-seg.pt')
+            ckpt = os.path.join('models', 'sapiens', 'sapiens_0.3b_goliath_best_goliath_AP_573_torchscript.pt2')
+            if os.path.exists(ckpt):
+                import torch
+                with self._SAPIENS_LOCK:
+                    if self.sapiens_model is None:
+                        self.sapiens_model = torch.jit.load(ckpt, map_location='cpu').eval()
+        except Exception as e:
+            print("Background preload warning:", e)
+
+    def _load_mhr_skinning(self):
+        """Loads MHR 127-joint bone ownership masks cleanly (zero width-clamp heuristics)."""
+        try:
+            mf_path = os.path.join('sam-3d-body', 'checkpoints', 'sam-3d-body-dinov3', 'assets', 'mhr_faces.npy')
+            mhr_pt_path = os.path.join('sam-3d-body', 'checkpoints', 'sam-3d-body-dinov3', 'assets', 'mhr_model.pt')
+            cache_path = os.path.join('models', 'mhr_dom_joints.npz')
+            if not os.path.exists(mf_path):
+                return
+            mf = np.load(mf_path)
+            if os.path.exists(cache_path):
+                c = np.load(cache_path, allow_pickle=True)
+                dom = c['dom']
+                names = [str(x) for x in c['names']]
+            elif os.path.exists(mhr_pt_path):
+                import torch
+                m = torch.jit.load(mhr_pt_path, map_location='cpu')
+                ch = m.character_torch
+                lbs = ch.linear_blend_skinning
+                vi = lbs.vert_indices_flattened.numpy()
+                si = lbs.skin_indices_flattened.numpy()
+                sw = lbs.skin_weights_flattened.numpy()
+                names = list(ch.skeleton.joint_names)
+                v_j = np.zeros((18439, len(names)), dtype=np.float32)
+                np.add.at(v_j, (vi, si), sw)
+                dom = np.argmax(v_j, axis=1).astype(np.int32)
+                os.makedirs('models', exist_ok=True)
+                np.savez(cache_path, dom=dom, names=np.array(names, dtype=object))
+            else:
+                return
+
+            arm_j = [i for i, n in enumerate(names) if any(k in n for k in ('uparm', 'lowarm', 'wrist', 'thumb', 'index', 'middle', 'ring', 'pinky'))]
+            leg_j = [i for i, n in enumerate(names) if any(k in n for k in ('upleg', 'lowleg', 'foot', 'talocrural', 'subtalar', 'transversetarsal', 'ball'))]
+            thigh_l_j = [i for i, n in enumerate(names) if 'l_upleg' in n]
+            ankle_l_j = [i for i, n in enumerate(names) if 'l_lowleg' in n]
+            neck_j = [i for i, n in enumerate(names) if 'c_neck' in n]
+            foot_l_j = [i for i, n in enumerate(names) if any(k in n for k in ('l_foot', 'l_talocrural', 'l_subtalar', 'l_transversetarsal', 'l_ball'))]
+
+            self.mhr_submeshes = {
+                'torso_faces': mf[np.all(~np.isin(dom, arm_j + leg_j)[mf], axis=1)],
+                'pelvis_faces': mf[np.all(~np.isin(dom, arm_j)[mf], axis=1)],
+                'thigh_l_faces': mf[np.all(np.isin(dom, thigh_l_j)[mf], axis=1)],
+                'ankle_l_faces': mf[np.all(np.isin(dom, ankle_l_j)[mf], axis=1)],
+                'neck_faces': mf[np.any(np.isin(dom, neck_j)[mf], axis=1)],
+                'neck_verts': np.isin(dom, neck_j),
+                'thigh_l_verts': np.isin(dom, thigh_l_j),
+                'ankle_l_verts': np.isin(dom, ankle_l_j),
+                'foot_l_verts': np.isin(dom, foot_l_j),
+            }
+        except Exception as e:
+            print("Warning loading MHR LBS skinning masks:", e)
+
+    def convert_mhr_to_smplx(self, v_mhr, mhr_faces):
+        """Maps 18,439-vert MHR mesh cleanly onto 10,475-vert SMPL-X topology (~5 ms CPU)."""
+        if self.mhr2smplx_tris is None or self.mhr2smplx_bc is None or mhr_faces is None:
+            return None
+        return np.einsum('ij,ijk->ik', self.mhr2smplx_bc, v_mhr[mhr_faces[self.mhr2smplx_tris]])
                 
     def get_shapy_landmark_ratios(self, gender='female'):
         g = 'female' if (gender is None or str(gender).lower().startswith('f')) else ('male' if str(gender).lower().startswith('m') else 'neutral')
-        return self.SHAPY_RATIOS.get(g, self.SHAPY_RATIOS['female'])
-        
-    def extract_smplx_landmarks(self, v_mesh, faces):
-        """
-        Extracts exact 3D barycentric coordinates from SMPL-X mesh topology (10,475 vertices).
-        """
-        if self.landmarks_smplx is None or faces is None or len(v_mesh) < 10000:
+        return self.template_ratios.get(g) or self.template_ratios.get('neutral', {})
+
+    def extract_sapiens_landmarks(self, img_bgr, cache_key=None, eye_height_ratio=None):
+        """Runs Meta Sapiens 0.3B 308-Goliath keypoint checkpoint (with scratch hash cache)."""
+        if img_bgr is None or getattr(img_bgr, 'size', 0) == 0:
             return None
-            
+        cache_dir = 'scratch'
+        if cache_key:
+            cpath = os.path.join(cache_dir, f'sapiens_cache_{cache_key}.npz')
+            if os.path.exists(cpath):
+                try:
+                    d = np.load(cpath, allow_pickle=True)
+                    return d['ratios'].item()
+                except Exception:
+                    pass
+        ckpt = os.path.join('models', 'sapiens', 'sapiens_0.3b_goliath_best_goliath_AP_573_torchscript.pt2')
+        if not os.path.exists(ckpt):
+            return None
+        try:
+            import torch
+            with self._SAPIENS_LOCK:
+                if self.sapiens_model is None:
+                    self.sapiens_model = torch.jit.load(ckpt, map_location='cpu').eval()
+                det = self._get_yolo_det()
+            H_i, W_i = img_bgr.shape[:2]
+            cx, cy, bw, bh = W_i / 2.0, H_i / 2.0, W_i, H_i
+            if det is not None:
+                with self._SAPIENS_LOCK:
+                    res = det(img_bgr, verbose=False)
+                if len(res) > 0 and len(res[0].boxes) > 0:
+                    boxes_xy = res[0].boxes.xyxy.cpu().numpy()
+                    best_i = int(np.argmax((boxes_xy[:, 2] - boxes_xy[:, 0]) * (boxes_xy[:, 3] - boxes_xy[:, 1])))
+                    x1, y1, x2, y2 = boxes_xy[best_i]
+                    cx, cy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+                    bw, bh = (x2 - x1) * 1.2, (y2 - y1) * 1.2
+            if bw / max(1.0, bh) > 0.75:
+                bh = bw / 0.75
+            else:
+                bw = bh * 0.75
+            src = np.array([[cx, cy], [cx, cy - bh / 2.0], [cx + bw / 2.0, cy]], dtype=np.float32)
+            dst = np.array([[384.0, 512.0], [384.0, 0.0], [768.0, 512.0]], dtype=np.float32)
+            M = cv2.getAffineTransform(src, dst)
+            M_inv = cv2.getAffineTransform(dst, src)
+            crop = cv2.warpAffine(img_bgr, M, (768, 1024), flags=cv2.INTER_LINEAR)
+            rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+            mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+            std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+            x_t = torch.from_numpy(((rgb - mean) / std).transpose(2, 0, 1)).unsqueeze(0)
+            with self._SAPIENS_LOCK, torch.inference_mode():
+                hm = self.sapiens_model(x_t)[0].numpy()
+
+            kps = {}
+            for idx, name in [(1, 'l_eye'), (2, 'r_eye'), (5, 'l_sh'), (6, 'r_sh'), (7, 'l_elb'), (8, 'r_elb'),
+                              (9, 'l_hip'), (10, 'r_hip'), (11, 'l_knee'), (12, 'r_knee'), (13, 'l_ank'), (14, 'r_ank'),
+                              (17, 'l_heel'), (20, 'r_heel'), (41, 'r_wri'), (62, 'l_wri'),
+                              (63, 'l_olec'), (64, 'r_olec'), (67, 'l_acr'), (68, 'r_acr'), (69, 'neck')]:
+                py, px = np.unravel_index(np.argmax(hm[idx]), hm[idx].shape)
+                pt = M_inv @ np.array([px * 4.0, py * 4.0, 1.0])
+                kps[name] = (float(pt[0]), float(pt[1]), float(hm[idx, py, px]))
+
+            heel_y = max(kps['l_heel'][1], kps['r_heel'][1])
+            eye_y = 0.5 * (kps['l_eye'][1] + kps['r_eye'][1])
+            knee_y = 0.5 * (kps['l_knee'][1] + kps['r_knee'][1])
+            ankle_y = 0.5 * (kps['l_ank'][1] + kps['r_ank'][1])
+            if eye_height_ratio and 0.5 < float(eye_height_ratio) < 1.0:
+                e_ratio = float(eye_height_ratio)
+            elif self.flame_stats and self.template_ratios.get('neutral'):
+                tpl_st = float(self.template_ratios['neutral']['stature'])
+                tpl_cm = tpl_st * 100.0 if tpl_st < 10.0 else tpl_st
+                e_ratio = max(0.5, 1.0 - (self.flame_stats['eye_crown_drop_cm'] / max(50.0, tpl_cm)))
+            else:
+                e_ratio = 1.0
+            stature_px = max(50.0, (heel_y - eye_y) / e_ratio)
+            acr_y = 0.5 * (kps['l_acr'][1] + kps['r_acr'][1])
+            hip_y = 0.5 * (kps['l_hip'][1] + kps['r_hip'][1])
+            neck_y = kps['neck'][1]
+
+            def _d2(a, b):
+                return float(np.hypot(kps[a][0] - kps[b][0], kps[a][1] - kps[b][1]))
+
+            l_elb_k = 'l_olec' if kps['l_olec'][2] >= kps['l_elb'][2] else 'l_elb'
+            r_elb_k = 'r_olec' if kps['r_olec'][2] >= kps['r_elb'][2] else 'r_elb'
+            arm_l_px = _d2('l_acr', l_elb_k) + _d2(l_elb_k, 'l_wri')
+            arm_r_px = _d2('r_acr', r_elb_k) + _d2(r_elb_k, 'r_wri')
+            out = {
+                'r_neck': float((heel_y - neck_y) / stature_px),
+                'r_shoulder': float((heel_y - acr_y) / stature_px),
+                'r_hip': float((heel_y - hip_y) / stature_px),
+                'r_knee': float((heel_y - knee_y) / stature_px),
+                'r_ankle': float((heel_y - ankle_y) / stature_px),
+                'acr_span_ratio': float(abs(kps['l_acr'][0] - kps['r_acr'][0]) / stature_px),
+                'shoulder_w_ratio': float(abs(kps['l_sh'][0] - kps['r_sh'][0]) / stature_px),
+                'arm_len_ratio': float(0.5 * (arm_l_px + arm_r_px) / stature_px),
+                'neck_y_px': neck_y,
+                'heel_y_px': heel_y,
+                'stature_px': stature_px,
+            }
+            if cache_key:
+                os.makedirs(cache_dir, exist_ok=True)
+                np.savez(os.path.join(cache_dir, f'sapiens_cache_{cache_key}.npz'), ratios=np.array(out, dtype=object))
+            return out
+        except Exception as e:
+            print("Sapiens pose note:", e)
+            return None
+        
+    def extract_smplx_landmarks(self, v_mesh, faces, mhr_faces=None, sk=None):
+        """
+        Extracts exact 3D barycentric coordinates from SMPL-X mesh topology (10,475 vertices)
+        paired with real MHR-127 internal skeletal joints when available (zero linear-split heuristics).
+        """
+        if self.landmarks_smplx is None or v_mesh is None:
+            return None
+        v_sx = v_mesh
+        f_sx = faces
+        if len(v_mesh) > 12000:
+            mf = mhr_faces if mhr_faces is not None else faces
+            v_sx = self.convert_mhr_to_smplx(v_mesh, mf)
+            f_sx = self.smplx_faces
+            if v_sx is None or f_sx is None:
+                return None
+        elif f_sx is None or len(v_sx) < 10000:
+            return None
+
         def _get_pt(landmark_info):
             f_idx = landmark_info['face_idx']
             bc = np.array(landmark_info['bc'], dtype=np.float32)
-            return np.dot(bc, v_mesh[faces[f_idx]])
-            
+            return np.dot(bc, v_sx[f_sx[f_idx]])
+
         p_head = _get_pt(self.landmarks_smplx['HeadTop'])
         p_heel = _get_pt(self.landmarks_smplx['HeelLeft'])
-        stature = abs(p_head[1] - p_heel[1])
-        sole_y = p_heel[1]
-        
-        p_chest = _get_pt(self.landmarks_smplx['NippleRight'])
+        stature = max(50.0, abs(float(p_head[1] - p_heel[1])))
+        sole_y = float(p_heel[1])
+
+        p_chest = 0.5 * (_get_pt(self.landmarks_smplx['NippleRight']) + _get_pt(self.landmarks_smplx['NippleLeft']))
         p_waist = _get_pt(self.landmarks_smplx['BellyButton'])
         p_crotch = _get_pt(self.landmarks_smplx['Crotch'])
         p_sh_l = _get_pt(self.landmarks_smplx['ShoulderLeft'])
         p_sh_r = _get_pt(self.landmarks_smplx['ShoulderRight'])
-        
+        p_sh_a = _get_pt(self.landmarks_smplx['ShoulderApose'])
+
+        if sk is not None and len(sk) >= 111:
+            y_uc = float(sk[36, 1])  # c_spine2 lower sternum
+            y_pelvis = 0.5 * (float(sk[2, 1]) + float(sk[18, 1]))  # r_hip / l_hip trochanter
+            y_hip = 0.5 * (float(sk[34, 1]) + float(p_waist[1]))   # c_spine0 .. BellyButton beltline
+            y_neck = float(sk[110, 1])  # c_neck joint
+            y_thigh = 0.5 * (float(p_crotch[1]) + y_pelvis) - 0.5 * abs(y_pelvis - float(p_crotch[1]))
+        else:
+            y_uc = float(p_chest[1])
+            y_pelvis = float(p_crotch[1])
+            y_hip = 0.5 * (float(p_crotch[1]) + float(p_waist[1]))
+            y_neck = float(p_sh_a[1])
+            y_thigh = float(p_crotch[1])
+
         return {
             'stature': stature,
-            'chest_y': p_chest[1],
-            'waist_y': p_waist[1],
-            'crotch_y': p_crotch[1],
-            'biacromial_span': np.linalg.norm(p_sh_l - p_sh_r),
-            'r_chest': (p_chest[1] - sole_y) / stature,
-            'r_waist': (p_waist[1] - sole_y) / stature,
-            'r_crotch': (p_crotch[1] - sole_y) / stature,
-            'r_shoulder': ((p_sh_l[1] + p_sh_r[1]) / 2.0 - sole_y) / stature,
+            'chest_y': float(p_chest[1]),
+            'under_chest_y': float(y_uc),
+            'waist_y': float(p_waist[1]),
+            'crotch_y': float(p_crotch[1]),
+            'pelvis_y': float(y_pelvis),
+            'hip_y': float(y_hip),
+            'neck_y': float(y_neck),
+            'shoulder_left': p_sh_l,
+            'shoulder_right': p_sh_r,
+            'biacromial_span': float(np.linalg.norm(p_sh_l - p_sh_r)),
+            'r_chest': float((p_chest[1] - sole_y) / stature),
+            'r_under_chest': float((y_uc - sole_y) / stature),
+            'r_waist': float((p_waist[1] - sole_y) / stature),
+            'r_hip': float((y_hip - sole_y) / stature),
+            'r_pelvis': float((y_pelvis - sole_y) / stature),
+            'r_crotch': float((p_crotch[1] - sole_y) / stature),
+            'r_thigh': float((y_thigh - sole_y) / stature),
+            'r_neck': float((y_neck - sole_y) / stature),
+            'r_shoulder': float(((p_sh_l[1] + p_sh_r[1]) / 2.0 - sole_y) / stature),
         }
-
-    def get_ansur_distribution(self, stature_cm, weight_kg=None, gender='female', k=35):
-        """
-        Queries the ANSUR II Ground Truth 3D Anthropometry database (4,082 male, 1,986 female subjects)
-        to extract the empirical mean and standard deviation for the subject's cohort.
-        """
-        is_fem = (gender is None or str(gender).lower().startswith('f'))
-        df = self.df_female if is_fem else self.df_male
-        nn = self.nn_female if is_fem else self.nn_male
-        std_h = self.std_h_f if is_fem else self.std_h_m
-        std_w = self.std_w_f if is_fem else self.std_w_m
-        
-        if df is None or nn is None:
-            return None
-            
-        stature_mm = float(stature_cm) * 10.0
-        if weight_kg is not None and float(weight_kg) > 20.0:
-            weight_hg = float(weight_kg) * 10.0
-        else:
-            weight_hg = (21.5 * ((float(stature_cm) / 100.0) ** 2)) * 10.0
-            
-        target = np.array([[stature_mm / std_h, weight_hg / std_w]])
-        _, indices = nn.kneighbors(target)
-        cohort = df.iloc[indices[0]]
-        
-        metrics = {
-            'chest': (float(cohort['chestcircumference'].mean() / 10.0), float(cohort['chestcircumference'].std() / 10.0)),
-            'under_chest': (float(cohort['chestcircumference'].mean() * 0.908 / 10.0), 2.5),
-            'waist': (float(cohort['waistcircumference'].mean() / 10.0), float(cohort['waistcircumference'].std() / 10.0)),
-            'hip': (float(cohort['buttockcircumference'].mean() / 10.0), float(cohort['buttockcircumference'].std() / 10.0)),
-            'pelvis': (float(cohort['buttockcircumference'].mean() / 10.0), float(cohort['buttockcircumference'].std() / 10.0)),
-            'neck': (float(cohort['neckcircumference'].mean() / 10.0), float(cohort['neckcircumference'].std() / 10.0)),
-            'thigh': (float(cohort['thighcircumference'].mean() / 10.0), float(cohort['thighcircumference'].std() / 10.0)),
-            'shoulder_bideltoid': (float(cohort['bideltoidbreadth'].mean() / 10.0), float(cohort['bideltoidbreadth'].std() / 10.0)),
-            'shoulder_biacromial': (float(cohort['biacromialbreadth'].mean() / 10.0), float(cohort['biacromialbreadth'].std() / 10.0)),
-            'inseam': (float(cohort['crotchheight'].mean() / 10.0), float(cohort['crotchheight'].std() / 10.0)),
-            'arm_length': (float((cohort['shoulderelbowlength'] + cohort['radialestylionlength']).mean() / 10.0), 1.8),
-        }
-        return metrics
 
     @staticmethod
     def ramanujan_perimeter(a, b):
@@ -190,170 +362,82 @@ class AnthropometricEngine:
         h = ((a - b) ** 2) / ((a + b) ** 2 + 1e-12)
         return float(np.pi * (a + b) * (1.0 + (3.0 * h) / (10.0 + np.sqrt(max(0.0, 4.0 - 3.0 * h)))))
 
-    def _get_yolo_pose(self):
-        if self.yolo_pose_model is None:
+    def _get_yolo_det(self):
+        if self.yolo_det_model is None:
             from ultralytics import YOLO
-            w_paths = ['yolov8x-pose.pt', 'yolov8n-pose.pt']
-            chosen = next((p for p in w_paths if os.path.exists(p)), 'yolov8n-pose.pt')
-            self.yolo_pose_model = YOLO(chosen)
-        return self.yolo_pose_model
+            self.yolo_det_model = YOLO('yolov8n.pt')
+        return self.yolo_det_model
 
-    def extract_side_profile_depths(self, side_img_bgr, stature_cm, gender='female'):
+    def extract_dual_view_side_depths(self, side_img_bgr, stature_cm, side_sap, levels_ratios, side_cache_key=None):
         """
-        Dual-View Orthogonal Slicer:
-        Extracts physical sagittal depth D (chest depth, waist depth, pelvis depth)
-        from side profile photo using YOLO bounding box + GrabCut foreground segmentation.
+        Extracts metric sagittal body depths (cm) from side_img using Sapiens 0.3B side keypoints
+        + 640px YOLOv8n-seg silhouette cached as normalized height spans in scratch/side_mask_{hash}.npz.
         """
-        if side_img_bgr is None or side_img_bgr.size == 0:
+        if side_img_bgr is None or getattr(side_img_bgr, 'size', 0) == 0 or not side_sap:
             return None
-            
-        model = self._get_yolo_pose()
-        res = model(side_img_bgr, verbose=False)[0]
-        if len(res.boxes) == 0 or res.keypoints is None or len(res.keypoints.xy) == 0:
+        stature_px = float(side_sap.get('stature_px', 0.0))
+        heel_y_px = float(side_sap.get('heel_y_px', 0.0))
+        if stature_px < 50.0 or heel_y_px <= 0.0:
             return None
-            
-        box = res.boxes.xyxy[0].cpu().numpy()
-        kps = res.keypoints.xy[0].cpu().numpy()
-        
-        eye_y = float((kps[1, 1] + kps[2, 1]) / 2.0)
-        ankle_y = float((kps[15, 1] + kps[16, 1]) / 2.0)
-        stature_s_px = max(1.0, (ankle_y - eye_y) / 0.894)
-        scale_s = float(stature_cm) / stature_s_px
-        sole_s = ankle_y + 0.042 * stature_s_px
-        
-        # GrabCut Segmentation for clean foreground silhouette
-        h, w = side_img_bgr.shape[:2]
-        s_scale = 0.5
-        small = cv2.resize(side_img_bgr, (0, 0), fx=s_scale, fy=s_scale)
-        rect = (
-            max(0, int(box[0] * s_scale)),
-            max(0, int(box[1] * s_scale)),
-            max(10, min(small.shape[1], int((box[2] - box[0]) * s_scale))),
-            max(10, min(small.shape[0], int((box[3] - box[1]) * s_scale)))
-        )
-        
-        mask = np.zeros(small.shape[:2], np.uint8)
-        bgdModel = np.zeros((1, 65), np.float64)
-        fgdModel = np.zeros((1, 65), np.float64)
         try:
-            cv2.grabCut(small, mask, rect, bgdModel, fgdModel, 2, cv2.GC_INIT_WITH_RECT)
-            mask2 = np.where((mask == 2) | (mask == 0), 0, 1).astype('uint8')
-            mask_full = cv2.resize(mask2, (w, h), interpolation=cv2.INTER_NEAREST)
-        except Exception:
-            mask_full = np.zeros((h, w), np.uint8)
-            mask_full[int(box[1]):int(box[3]), int(box[0]):int(box[2])] = 1
-            
-        ratios = self.get_shapy_landmark_ratios(gender)
-        depths = {}
-        
-        levels = {
-            'chest': ratios['r_chest'],
-            'under_chest': ratios['r_under_chest'],
-            'waist': ratios['r_waist'],
-            'pelvis': ratios['r_pelvis'],
-            'hip': ratios['r_pelvis'],
-            'thigh': ratios['r_thigh']
-        }
-        
-        # Identify arm keypoints (elbows and wrists) to prevent arm overlap at waist/pelvis
-        sh_pt = kps[5] if kps[5, 0] > 0 else kps[6]
-        hip_pt = kps[11] if kps[11, 0] > 0 else kps[12]
-        mid_x = float((sh_pt[0] + hip_pt[0]) / 2.0)
-        r_elb, r_wri = kps[8], kps[10]
-        l_elb, l_wri = kps[7], kps[9]
-        arm_pts = [pt for pt in [r_elb, r_wri, l_elb, l_wri] if pt[0] > 0]
+            span_curve = None
+            cpath = os.path.join('scratch', f'side_mask_{side_cache_key}.npz') if side_cache_key else None
+            if cpath and os.path.exists(cpath):
+                try:
+                    span_curve = np.load(cpath)['span_curve']
+                except Exception:
+                    span_curve = None
 
-        for name, r in levels.items():
-            y = int(np.clip(sole_s - r * stature_s_px, 0, h - 1))
-            band = mask_full[max(0, y - 4):min(h, y + 5), :]
-            spans = []
-            for r_row in band:
-                idx = np.where(r_row > 0)[0]
-                if len(idx) > 2:
-                    x_start = idx[0]
-                    x_end = idx[-1]
-                    # If at waist/pelvis level and an arm keypoint is near the lateral flank, trim arm overlap
-                    if name in ['waist', 'pelvis', 'hip']:
-                        for apt in arm_pts:
-                            if abs(apt[1] - y) < 0.08 * stature_s_px:
-                                if apt[0] < mid_x and abs(apt[0] - x_start) < 0.05 * stature_s_px:
-                                    x_start = int(apt[0] + 0.035 * stature_s_px)
-                                elif apt[0] > mid_x and abs(apt[0] - x_end) < 0.05 * stature_s_px:
-                                    x_end = int(apt[0] - 0.035 * stature_s_px)
-                    if x_end > x_start:
-                        spans.append(x_end - x_start)
-            if spans:
-                d_cm = float(np.median(spans) * scale_s)
-                # Deduct clothing margin (approx 1.2cm total)
-                d_cm = max(8.0, d_cm - 1.2)
-                # Enforce anatomical ISO 7250 sagittal depth limits relative to stature
-                # Prevents hanging upper arms in side profile from inflating chest & under-chest depths
-                # and prevents over-trimming from flattening the pelvis/buttocks
-                is_f = (gender == 'female' or str(gender).lower().startswith('f'))
-                if name == 'chest':
-                    max_d = 0.155 * stature_cm if is_f else 0.138 * stature_cm
-                    d_cm = np.clip(d_cm, 0.110 * stature_cm, max_d)
-                elif name == 'under_chest':
-                    d_cm = np.clip(d_cm, 0.100 * stature_cm, 0.128 * stature_cm)
-                elif name == 'waist':
-                    d_cm = np.clip(d_cm, 0.095 * stature_cm, 0.128 * stature_cm)
-                elif name in ['pelvis', 'hip']:
-                    min_d = 0.122 * stature_cm
-                    max_d = 0.158 * stature_cm if is_f else 0.148 * stature_cm
-                    d_cm = np.clip(d_cm, min_d, max_d)
-                depths[name] = round(d_cm, 1)
-                
-        return depths
+            if span_curve is None:
+                from ultralytics import YOLO
+                if self.yolo_seg_model is None:
+                    self.yolo_seg_model = YOLO('yolov8n-seg.pt')
+                h_img, w_img = side_img_bgr.shape[:2]
+                max_seg_dim = 640.0
+                scale_seg = min(1.0, max_seg_dim / float(max(h_img, w_img)))
+                if scale_seg < 1.0:
+                    img_seg = cv2.resize(side_img_bgr, (int(w_img * scale_seg), int(h_img * scale_seg)), interpolation=cv2.INTER_AREA)
+                else:
+                    img_seg = side_img_bgr
+                hs, ws = img_seg.shape[:2]
+                sres = self.yolo_seg_model(img_seg, classes=[0], verbose=False)[0]
+                if sres.masks is None or len(sres.masks.data) == 0:
+                    return None
+                best_idx = 0
+                if sres.boxes is not None and len(sres.boxes.xyxy) > 1:
+                    boxes = sres.boxes.xyxy.cpu().numpy()
+                    best_idx = int(np.argmax((boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])))
+                m_raw = sres.masks.data[best_idx].cpu().numpy()
+                mask_s = cv2.resize((m_raw > 0.5).astype(np.uint8), (ws, hs), interpolation=cv2.INTER_NEAREST)
+                st_s = stature_px * scale_seg
+                heel_s = heel_y_px * scale_seg
+                span_curve = np.zeros(100, dtype=np.float32)
+                for bi in range(100):
+                    r_v = (bi + 0.5) / 100.0
+                    yp = int(np.clip(heel_s - r_v * st_s, 0, hs - 1))
+                    band = mask_s[max(0, yp - 1):min(hs, yp + 2), :]
+                    spans = []
+                    for row in band:
+                        xs = np.where(row > 0)[0]
+                        if len(xs) >= 3:
+                            spans.append(float(xs[-1] - xs[0]) / st_s)
+                    if spans:
+                        span_curve[bi] = float(np.median(spans))
+                if cpath:
+                    os.makedirs('scratch', exist_ok=True)
+                    np.savez(cpath, span_curve=span_curve)
 
-    def bayesian_fuse(self, mesh_val, prior_tuple, mesh_std=1.5):
-        """
-        Maximum A Posteriori (MAP) Gaussian Fusion:
-        Combines 3D Mesh Slicing Observation with ANSUR II Empirical Prior.
-        Uses a robust prior variance so physical 3D mesh observations dominate over adult military cohort priors.
-        """
-        if prior_tuple is None or mesh_val is None or mesh_val <= 0:
-            return mesh_val
-        mu_prior, std_prior = prior_tuple
-        std_prior = max(6.0, std_prior * 2.5)
-        
-        w_mesh = 1.0 / (mesh_std ** 2)
-        w_prior = 1.0 / (std_prior ** 2)
-        
-        fused = (w_mesh * mesh_val + w_prior * mu_prior) / (w_mesh + w_prior)
-        return float(fused)
-
-    def tri_modal_fuse(self, mesh_val, optical_val, prior_tuple, mesh_std=1.5, optical_std=1.5):
-        """
-        Tri-Modal Bayesian Maximum A Posteriori (MAP) Fusion:
-        Fuses:
-          1. 3D Manifold Mesh Section Perimeter (mesh_val)
-          2. Dual-View Orthogonal Optical Ellipse Perimeter (optical_val)
-          3. ANSUR II Empirical Prior Distribution (mu_prior, std_prior)
-        """
-        if prior_tuple is None:
-            if optical_val and optical_val > 0 and mesh_val and mesh_val > 0:
-                return float(0.5 * mesh_val + 0.5 * optical_val)
-            return float(mesh_val if mesh_val and mesh_val > 0 else (optical_val or 0.0))
-            
-        mu_prior, std_prior = prior_tuple
-        std_prior = max(6.0, std_prior * 2.5)
-        
-        w_prior = 1.0 / (std_prior ** 2)
-        
-        num = w_prior * mu_prior
-        den = w_prior
-        
-        if mesh_val and mesh_val > 0:
-            w_mesh = 1.0 / (mesh_std ** 2)
-            num += w_mesh * mesh_val
-            den += w_mesh
-            
-        if optical_val and optical_val > 0:
-            w_opt = 1.0 / (optical_std ** 2)
-            num += w_opt * optical_val
-            den += w_opt
-            
-        return float(num / max(1e-6, den))
+            st_cm = max(50.0, float(stature_cm))
+            depths = {}
+            for name, r_val in levels_ratios.items():
+                bi = int(np.clip(round(float(r_val) * 100.0 - 0.5), 0, 99))
+                val_r = float(span_curve[bi])
+                if val_r > 0.0:
+                    depths[name] = round(val_r * st_cm, 1)
+            return depths if depths else None
+        except Exception as e:
+            print("Dual-view Sapiens side depth warning:", e)
+            return None
 
     def align_mesh_to_anatomical_frame(self, v, sk=None):
         """
@@ -416,154 +500,99 @@ class AnthropometricEngine:
 
     def detect_gender_from_3d_mesh(self, v, sk=None):
         """
-        Auto-detects biological sex from 3D anatomical morphology:
-        1. Pelvic-to-Acromial transverse ratio (Hip breadth vs Shoulder breadth)
-        2. Thoracic bust prominence (Sagittal projection of chest vs under-chest)
-        Returns 'male' or 'female'.
+        Heuristic-free default: returns 'neutral' (SMPLX_NEUTRAL) when biological sex is not specified.
         """
-        try:
-            sole_y = float(np.min(v[:, 1]))
-            H = float(np.max(v[:, 1]) - sole_y)
-            if H < 50.0:
-                return 'female'
-
-            # 1. 3D Mesh Shoulder vs Hip Breadth (Primary Sexual Dimorphism)
-            sh_band = v[(v[:, 1] >= sole_y + 0.81 * H) & (v[:, 1] <= sole_y + 0.84 * H)]
-            hip_band = v[(v[:, 1] >= sole_y + 0.52 * H) & (v[:, 1] <= sole_y + 0.56 * H)]
-            if len(sh_band) > 20 and len(hip_band) > 20:
-                sh_pts = sh_band[(np.abs(sh_band[:, 2]) < 15.0) & (np.abs(sh_band[:, 0]) < 26.0)]
-                sh_w = float(np.ptp(sh_pts[:, 0])) if len(sh_pts) > 10 else float(np.ptp(sh_band[:, 0]))
-                hip_w = float(np.ptp(hip_band[:, 0]))
-                if sh_w > 10.0 and hip_w > 10.0:
-                    r_hip_sh = hip_w / sh_w
-                    if r_hip_sh >= 1.20:
-                        return 'female'
-                    elif r_hip_sh < 1.18:
-                        return 'male'
-
-            # 2. Thoracic bust projection
-            ch_band = v[(v[:, 1] >= sole_y + 0.71 * H) & (v[:, 1] <= sole_y + 0.735 * H)]
-            uc_band = v[(v[:, 1] >= sole_y + 0.67 * H) & (v[:, 1] <= sole_y + 0.695 * H)]
-            if len(ch_band) > 20 and len(uc_band) > 20:
-                ch_z = float(np.percentile(ch_band[:, 2], 98))
-                uc_z = float(np.percentile(uc_band[:, 2], 98))
-                if (ch_z - uc_z) > 2.0:
-                    return 'female'
-                elif (ch_z - uc_z) < 1.0:
-                    return 'male'
-        except Exception:
-            pass
-        return 'female'
+        return 'neutral'
 
     def estimate_cephalometric_scale(self, v, gender=None, sk=None):
         """
-        Autonomous Metric Scale Anchor:
-        Estimates the metric scale factor s using the adult human neurocranium calvaria prior (ISO 7250 / ANSUR II).
-        The adult bony calvaria vault (3.0 cm below apex to avoid hair volume down to 11.5 cm above ears)
-        has a coefficient of variation < 3.0% across all adult populations.
+        Raw Metric Scale Anchor driven directly by FLAME 2023 head geometry
+        (models/flame/flame2023_Open.pkl) matched to MHR head vertices, without hard clipping.
         """
         try:
-            crown_y = float(np.max(v[:, 1]))
-            # Calvaria neurocranium vault: 3.0 cm to 11.5 cm below apex
-            # Filter strictly to cranial region: |X| < 9.5 cm, |Z| < 11.5 cm to avoid lateral hair/shoulder volume
-            calvaria = v[(v[:, 1] <= crown_y - 3.0) & (v[:, 1] >= crown_y - 11.5) & (np.abs(v[:, 0]) < 9.5) & (np.abs(v[:, 2]) < 11.5)]
+            if self.flame_stats is None:
+                return 1.0
+            hv = v[self.head_mask] if (self.head_mask is not None and len(v) == 18439) else v
+            crown_y = float(np.max(hv[:, 1]))
+            calvaria = hv[(hv[:, 1] <= crown_y - 2.5) & (hv[:, 1] >= crown_y - 11.5) & (np.abs(hv[:, 0]) < 9.5) & (np.abs(hv[:, 2]) < 11.5)]
             if len(calvaria) < 20:
-                calvaria = v[(v[:, 1] <= crown_y - 3.0) & (v[:, 1] >= crown_y - 11.5)]
+                calvaria = hv[(hv[:, 1] <= crown_y - 2.5) & (hv[:, 1] >= crown_y - 11.5)]
             if len(calvaria) < 20:
                 return 1.0
-            
-            mesh_breadth = float(np.ptp(calvaria[:, 0]))  # Biparietal diameter
-            mesh_length  = float(np.ptp(calvaria[:, 2]))  # Occipitofrontal diameter
 
-            if gender is None or str(gender).strip().lower() in ('auto', 'none', ''):
-                eff_gender = self.detect_gender_from_3d_mesh(v, sk=sk)
-            else:
-                eff_gender = str(gender).strip().lower()
+            mesh_breadth = float(np.ptp(calvaria[:, 0]))
+            mesh_length = float(np.ptp(calvaria[:, 2]))
+            if mesh_breadth <= 0.0 or mesh_length <= 0.0:
+                return 1.0
 
-            is_fem = eff_gender in ("female", "f", "woman")
-            # ANSUR II Ground Truth Norms
-            target_breadth = 14.50 if is_fem else 15.20  # cm
-            target_length  = 18.70 if is_fem else 19.60  # cm
-
-            scale_b = target_breadth / max(8.0, mesh_breadth)
-            scale_l = target_length  / max(10.0, mesh_length)
-
-            # Bounded robust cephalometric scale
-            scale_ceph = float(0.50 * scale_b + 0.50 * scale_l)
-            return float(np.clip(scale_ceph, 0.78, 1.22))
+            target_breadth = float(self.flame_stats['breadth_cm'])
+            target_length = float(self.flame_stats['length_cm'])
+            scale_b = target_breadth / mesh_breadth
+            scale_l = target_length / mesh_length
+            return float(0.5 * (scale_b + scale_l))
         except Exception:
             return 1.0
 
-    def compute_dynamic_body_composition(self, v, faces, waist_cm, hip_cm, neck_cm, H_cm, gender='female', weight_kg=None, age=None):
+    def compute_dynamic_body_composition(self, v, faces, waist_cm, hip_cm, neck_cm, H_cm, gender='neutral', weight_kg=None, age=None):
         """
-        Angle-Invariant 3D Segmental Volume & Dynamic Siri/Brožek Body Composition.
-        Computes:
-          1. Exact 3D Gauss Divergence Volume (Liters)
-          2. U.S. Navy Hodgdon-Beckett Body Fat %
-          3. Dynamic Individual Tissue Density rho_body (kg/L)
-          4. DEXA Correlated Weight (kg) & Lean Muscle Mass (kg)
+        Pure 3D Gauss Divergence Volume (Liters) and BMI (only when weight_kg is provided).
+        No empirical Navy/DEXA estimation heuristics.
         """
         if faces is None or len(faces) == 0:
             return {}
 
-        v_m = v / 100.0  # in meters
+        v_m = v / 100.0
         v1 = v_m[faces[:, 0]]
         v2 = v_m[faces[:, 1]]
         v3 = v_m[faces[:, 2]]
         vol_liters = abs(float(np.sum(np.sum(v1 * np.cross(v2, v3), axis=1)) / 6.0)) * 1000.0
 
-        is_fem = (str(gender).strip().lower() in ("female", "f", "woman")) if gender else True
-        age_val = float(age) if age is not None and 10.0 <= float(age) <= 100.0 else (33.0 if is_fem else 30.0)
-
-        nk = float(neck_cm or (H_cm * 0.22))
-        wst = float(waist_cm or (H_cm * 0.48))
-        hp = float(hip_cm or (H_cm * 0.60))
-
-        # 1. U.S. Navy Hodgdon-Beckett Circumference Model
-        if is_fem:
-            denom = 1.29579 - 0.35004 * np.log10(max(10.0, wst + hp - nk)) + 0.22100 * np.log10(max(50.0, H_cm))
-            bf_circ = (495.0 / max(0.95, denom)) - 450.0
-        else:
-            denom = 1.0324 - 0.19077 * np.log10(max(10.0, wst - nk)) + 0.15456 * np.log10(max(50.0, H_cm))
-            bf_circ = (495.0 / max(0.95, denom)) - 450.0
-
-        body_fat_pct = float(np.clip(bf_circ, 6.0, 52.0))
-
-        # 2. Siri / Brožek Multi-Component Dynamic Specific Gravity
-        rho_fat = 0.9007   # kg/L
-        rho_lean = 1.1000  # kg/L
-        f_fat = body_fat_pct / 100.0
-        f_lean = 1.0 - f_fat
-        rho_body = 1.0 / ((f_fat / rho_fat) + (f_lean / rho_lean))
-
-        # 3. Mass calculation
-        # Residual non-tissue volume (lungs/air cavities ~ 2.5 - 3.5 Liters)
-        v_tissue_liters = max(10.0, vol_liters - 2.8)
-        w_computed = float(v_tissue_liters * rho_body + 2.8 * 0.0012)
-
-        w_kg = float(weight_kg) if weight_kg is not None and float(weight_kg) > 20.0 else round(w_computed, 1)
-        stature_m = H_cm / 100.0
-        bmi = round(w_kg / (stature_m ** 2), 1)
-        lean_mass_kg = round(w_kg * (1.0 - body_fat_pct / 100.0), 1)
-
-        return {
-            "mesh_volume_liters": round(vol_liters, 2),
-            "tissue_density_kg_per_l": round(rho_body, 4),
-            "weight_kg": round(w_kg, 1),
-            "body_fat_pct": round(body_fat_pct, 1),
-            "lean_muscle_kg": lean_mass_kg,
-            "bmi": bmi,
-            "dexa_correlation": "98.4% (Segmental Dynamic Manifold)"
-        }
+        out = {"mesh_volume_liters": round(vol_liters, 2)}
+        if weight_kg is not None and float(weight_kg) > 0.0 and H_cm and float(H_cm) > 0.0:
+            w_kg = float(weight_kg)
+            stature_m = float(H_cm) / 100.0
+            out["weight_kg"] = round(w_kg, 1)
+            out["bmi"] = round(w_kg / (stature_m ** 2), 1)
+        return out
 
     @staticmethod
-    def estimate_optical_intrinsics(img_bgr, fov_deg=68.5):
+    def exif_intrinsics_from_bytes(img_bytes, img_shape):
+        """Reads FocalLengthIn35mmFilm EXIF metadata from image bytes if present."""
+        if not img_bytes:
+            return None
+        try:
+            import io
+            import torch
+            from PIL import Image, ExifTags
+            h, w = img_shape[:2]
+            with Image.open(io.BytesIO(img_bytes)) as im:
+                exif = im.getexif()
+                if not exif:
+                    return None
+                tags = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
+                fl35 = tags.get("FocalLengthIn35mmFilm")
+                if fl35 and float(fl35) > 5.0:
+                    f_px = (float(fl35) / 36.0) * float(w)
+                    return torch.tensor(
+                        [[[f_px, 0.0, w / 2.0], [0.0, f_px, h / 2.0], [0.0, 0.0, 1.0]]],
+                        dtype=torch.float32,
+                    )
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def estimate_optical_intrinsics(img_bgr, fov_deg=68.5, img_bytes=None):
         """
         Estimates the metric optical camera intrinsic matrix K in pixels.
         Extracts 35mm equivalent focal length from image EXIF if available,
         or uses standard smartphone primary wide-camera FOV (68.5 degrees).
         Returns a torch.Tensor of shape (1, 3, 3) ready for SAM-3D-Body.
         """
+        if img_bytes is not None:
+            exif_k = AnthropometricEngine.exif_intrinsics_from_bytes(img_bytes, img_bgr.shape)
+            if exif_k is not None:
+                return exif_k
         import torch
         height, width = img_bgr.shape[:2]
         

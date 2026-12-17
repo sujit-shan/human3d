@@ -7,6 +7,8 @@ import os
 import sys
 import json
 import argparse
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import torch
@@ -35,16 +37,21 @@ def resize_input_fast(img_bgr, max_dim=640):
     return img_bgr
 
 
+_GLOBAL_YOLO_DET = None
+
+
 def detect_human_bbox_yolo(img_bgr, conf_thresh=0.20):
     """
-    Uses YOLOv8 to detect 2D human bounding boxes in image.
+    Uses cached YOLOv8n to detect 2D human bounding boxes in image.
     Lower confidence threshold 0.20 ensures detection even in black & white or low-contrast photos.
     """
+    global _GLOBAL_YOLO_DET
     h, w = img_bgr.shape[:2]
     try:
         from ultralytics import YOLO
-        model = YOLO("yolov8n.pt")
-        results = model(img_bgr, verbose=False)
+        if _GLOBAL_YOLO_DET is None:
+            _GLOBAL_YOLO_DET = YOLO("yolov8n.pt")
+        results = _GLOBAL_YOLO_DET(img_bgr, verbose=False)
         boxes = []
         for r in results:
             for b in r.boxes:
@@ -54,7 +61,9 @@ def detect_human_bbox_yolo(img_bgr, conf_thresh=0.20):
                     xyxy = b.xyxy[0].cpu().numpy()
                     boxes.append(xyxy)
         if len(boxes) > 0:
-            return np.array(boxes, dtype=np.float32)
+            boxes_arr = np.array(boxes, dtype=np.float32)
+            areas = (boxes_arr[:, 2] - boxes_arr[:, 0]) * (boxes_arr[:, 3] - boxes_arr[:, 1])
+            return boxes_arr[np.argsort(-areas)]
     except Exception as e:
         print("YOLOv8 detection warning:", e)
     
@@ -62,69 +71,7 @@ def detect_human_bbox_yolo(img_bgr, conf_thresh=0.20):
     return np.array([[0, 0, w, h]], dtype=np.float32)
 
 
-_GLOBAL_POSE_MODEL = None
 
-
-def get_heatmap_landmark_ratios(img_bgr):
-    """
-    Standard 2D Pose Heatmap Landmark Extractor (YOLOv8-Pose).
-    Extracts anatomical landmark vertical levels (0.0 = sole/floor, 1.0 = crown)
-    to anchor 3D mesh slicing, immune to hair volume, clothing sag, and camera tilt.
-    """
-    global _GLOBAL_POSE_MODEL
-    if img_bgr is None or img_bgr.size == 0:
-        return None
-    try:
-        from ultralytics import YOLO
-        import os
-        if _GLOBAL_POSE_MODEL is None:
-            weights_cand = [
-                "yolov8x-pose.pt",
-                r"c:\Users\Sujit S\Downloads\yolov8x-pose.pt",
-                "yolov8n-pose.pt"
-            ]
-            chosen_w = next((w for w in weights_cand if os.path.exists(w)), "yolov8x-pose.pt")
-            print(f"[Heatmap] Loading high-precision 2D pose model: {chosen_w}")
-            _GLOBAL_POSE_MODEL = YOLO(chosen_w)
-        res = _GLOBAL_POSE_MODEL(img_bgr, verbose=False)
-        if len(res) == 0 or res[0].keypoints is None or len(res[0].keypoints.xy) == 0:
-            return None
-        kp2d = res[0].keypoints.xy[0].cpu().numpy()
-        if len(kp2d) < 17:
-            return None
-
-        # Keypoints: 1,2: eyes, 5,6: shoulders, 11,12: hips, 13,14: knees, 15,16: ankles
-        eye_y = float((kp2d[1, 1] + kp2d[2, 1]) / 2.0)
-        shoulder_y = float((kp2d[5, 1] + kp2d[6, 1]) / 2.0)
-        hip_y = float((kp2d[11, 1] + kp2d[12, 1]) / 2.0)
-        knee_y = float((kp2d[13, 1] + kp2d[14, 1]) / 2.0)
-        ankle_y = float((kp2d[15, 1] + kp2d[16, 1]) / 2.0)
-
-        # Standard anthropometric ratio: eye-to-ankle is ~89.4% of stature
-        d_eye_to_ankle = ankle_y - eye_y
-        stature_px = d_eye_to_ankle / 0.894
-        skull_top_px = eye_y - 0.064 * stature_px
-        sole_px = ankle_y + 0.042 * stature_px
-        total_h_px = max(1.0, sole_px - skull_top_px)
-
-        # Anthropometric proportions from standard landmark anatomy:
-        torso_span = hip_y - shoulder_y
-        chest_y = shoulder_y + 0.32 * torso_span
-        under_chest_y = shoulder_y + 0.45 * torso_span
-        waist_y = hip_y - 0.16 * torso_span  # Navel / pants band (~60% stature)
-
-        return {
-            "r_shoulder": float((sole_px - shoulder_y) / total_h_px),
-            "r_chest": float((sole_px - chest_y) / total_h_px),
-            "r_under_chest": float((sole_px - under_chest_y) / total_h_px),
-            "r_waist": float((sole_px - waist_y) / total_h_px),
-            "r_hip": float((sole_px - hip_y) / total_h_px),
-            "r_knee": float((sole_px - knee_y) / total_h_px),
-            "r_ankle": float((sole_px - ankle_y) / total_h_px),
-        }
-    except Exception as e:
-        print("Heatmap landmark extraction note:", e)
-        return None
 
 
 
@@ -236,273 +183,76 @@ def get_mhr_faces():
     return _MHR_FACES
 
 
-def slice_3d_discrete_loop(mesh, y_plane, slice_type="torso", max_width=None):
-    """
-    Computes exact 3D discrete isoline loops using triangle-plane section intersection (sec.discrete).
-    Returns (transverse_width, sagittal_depth, perimeter) in centimeters.
-    - 'torso': isolates central sagittal body cross-section (|centroid_x| < 7.0 cm, ptp_x >= 12.0 cm)
-    - 'single_limb': isolates single leg/arm cross-section (2.0 <= centroid_x <= 25.0 cm), or splits touching thighs
-    - 'neck': isolates cervical neck cross-section (|centroid_x| < 4.0 cm, 6.0 <= ptp_x <= 20.0 cm)
-    """
-    if mesh is None:
+def slice_part_loop(part_mesh, y_plane, use_hull=True, require_closed=True, x_sign=None):
+    """Slices a bone-isolated anatomical submesh (Torso, Pelvis, Thigh, Neck) without cm width clamps."""
+    if part_mesh is None:
         return None, None, None
-    sec = mesh.section(plane_origin=[0, y_plane, 0], plane_normal=[0, 1, 0])
+    sec = part_mesh.section(plane_origin=[0, y_plane, 0], plane_normal=[0, 1, 0])
     if sec is None or len(sec.discrete) == 0:
         return None, None, None
-        
-    cand = []
+    # Pick primary closed loop (largest valid contour perimeter)
+    best_path = None
+    best_perim = -1.0
     for path in sec.discrete:
-        cx = float(np.mean(path[:, 0]))
-        ptp_x = float(np.ptp(path[:, 0]))
-        ptp_z = float(np.ptp(path[:, 2]))
-        closed_path = np.vstack([path, path[0]]) if np.linalg.norm(path[0] - path[-1]) > 1e-3 else path
-        perim = float(np.sum(np.linalg.norm(np.diff(closed_path, axis=0), axis=1)))
-        cand.append((cx, ptp_x, ptp_z, perim, path))
-
-    if slice_type == "torso":
-        limit_w = max_width if max_width is not None else 38.0
-        torso_cands = [c for c in cand if abs(c[0]) < 10.0 and 12.0 <= c[1] <= limit_w]
-        if torso_cands:
-            best = max(torso_cands, key=lambda x: x[3])
-            return best[1], best[2], best[3] # (w, d, perim)
-        # If arm is fused with torso into a single wide loop:
-        fused = [c for c in cand if abs(c[0]) < 12.0 and c[1] > limit_w]
-        if fused:
-            f = max(fused, key=lambda x: x[3])
-            path = f[4]
-            central = path[np.abs(path[:, 0]) <= limit_w / 2.0]
-            if len(central) > 10:
-                w_t = float(min(limit_w, np.ptp(central[:, 0]) if np.ptp(central[:, 0]) >= 14.0 else limit_w * 0.90))
-                d_t = float(np.ptp(central[:, 2]))
-                perim_t = AnthropometricEngine.ramanujan_perimeter(w_t / 2.0, d_t / 2.0)
-                return w_t, d_t, perim_t
-    elif slice_type == "hip_outer":
-        limit_w = max_width if max_width is not None else 65.0
-        single = [c for c in cand if abs(c[0]) < 10.0 and 14.0 <= c[1] <= limit_w]
-        if single:
-            best = max(single, key=lambda x: x[3])
-            return best[1], best[2], best[3]
-        # If hands/arms are fused with hips into a single loop wider than limit_w:
-        fused = [c for c in cand if abs(c[0]) < 10.0 and c[1] > limit_w]
-        if fused:
-            f = max(fused, key=lambda x: x[3])
-            path = f[4]
-            central = path[np.abs(path[:, 0]) <= limit_w / 2.0]
-            if len(central) > 10:
-                w_h = float(min(limit_w, np.ptp(central[:, 0]) if np.ptp(central[:, 0]) >= 18.0 else limit_w * 0.92))
-                d_h = float(np.ptp(central[:, 2]))
-                perim_h = AnthropometricEngine.ramanujan_perimeter(w_h / 2.0, d_h / 2.0)
-                return w_h, d_h, perim_h
-        right_legs = [c for c in cand if c[0] > 3.0 and 8.0 <= c[1] <= 24.0]
-        left_legs  = [c for c in cand if c[0] < -3.0 and 8.0 <= c[1] <= 24.0]
-        if right_legs and left_legs:
-            r = max(right_legs, key=lambda x: x[3])
-            l = max(left_legs,  key=lambda x: x[3])
-            outer_w = (r[0] + r[1] / 2.0) - (l[0] - l[1] / 2.0)
-            avg_d   = (r[2] + l[2]) / 2.0
-            perim   = AnthropometricEngine.ramanujan_perimeter(outer_w / 2.0, avg_d / 2.0)
-            return outer_w, avg_d, perim
-    elif slice_type == "single_limb":
-        limb_cands = [c for c in cand if 2.0 <= c[0] <= 25.0 and 8.0 <= c[1] <= 21.0 and c[3] <= 65.0]
-        if limb_cands:
-            best = min(limb_cands, key=lambda x: abs(x[1] - x[2]))
-            return best[1], best[2], best[3]
-        gen_cands = [c for c in cand if 2.0 <= c[0] <= 25.0 and 6.0 <= c[1] <= 26.0]
-        if gen_cands:
-            best = min(gen_cands, key=lambda x: abs(x[1] - x[2]))
-            return best[1], best[2], best[3]
-        # In standing poses where thighs touch, section forms a combined loop centered at X~0
-        double_legs = [c for c in cand if abs(c[0]) < 2.5 and 18.0 <= c[1] <= 38.0]
-        if double_legs:
-            dl = double_legs[0]
-            w_single = dl[1] / 2.0
-            d_single = dl[2]
-            c_single = AnthropometricEngine.ramanujan_perimeter(w_single / 2.0, d_single / 2.0)
-            return w_single, d_single, c_single
-    elif slice_type == "neck":
-        neck_cands = [c for c in cand if abs(c[0]) < 3.0 and 7.5 <= c[1] <= 13.0 and 7.0 <= c[2] <= 12.5]
-        if neck_cands:
-            best = min(neck_cands, key=lambda x: x[3])
-            return best[1], best[2], best[3]
-        neck_cands_loose = [c for c in cand if abs(c[0]) < 3.5 and 7.0 <= c[1] <= 14.5]
-        if neck_cands_loose:
-            best = min(neck_cands_loose, key=lambda x: x[3])
-            return best[1], best[2], best[3]
-            
-    return None, None, None
-
-
-def get_isoline_contour(mesh, y_plane, slice_type="torso", max_width=None):
-    """
-    Returns (N, 3) float32 numpy array of the best matching cross-section contour loop points
-    at y_plane, using the same anatomical filtering logic as slice_3d_discrete_loop.
-    Used to generate colored 3D isoline ring overlays for the interactive body label viewer.
-    Returns None if no suitable loop is found.
-    """
-    if mesh is None:
-        return None
-    sec = mesh.section(plane_origin=[0, y_plane, 0], plane_normal=[0, 1, 0])
-    if sec is None or len(sec.discrete) == 0:
-        return None
-    cand = []
-    for path in sec.discrete:
-        cx = float(np.mean(path[:, 0]))
-        ptp_x = float(np.ptp(path[:, 0]))
-        ptp_z = float(np.ptp(path[:, 2]))
+        if len(path) < (8 if require_closed else 4):
+            continue
+        if require_closed and float(np.linalg.norm(path[0] - path[-1])) >= 2.0:
+            continue
+        if x_sign is not None and (float(np.mean(path[:, 0])) * x_sign) <= 0.0:
+            continue
         closed = np.vstack([path, path[0]]) if np.linalg.norm(path[0] - path[-1]) > 1e-3 else path
-        perim = float(np.sum(np.linalg.norm(np.diff(closed, axis=0), axis=1)))
-        cand.append((cx, ptp_x, ptp_z, perim, path))
-    if slice_type == "torso":
-        limit_w = min(max_width, 34.0) if max_width is not None else 34.0
-        torso_cands = [c for c in cand if abs(c[0]) < 10.0 and 12.0 <= c[1] <= limit_w]
-        if torso_cands:
-            best = max(torso_cands, key=lambda x: x[3])
-            return np.round(best[4].astype(np.float32), 3)
-        fused = [c for c in cand if abs(c[0]) < 12.0 and c[1] > limit_w]
-        if fused:
-            f = max(fused, key=lambda x: x[3])
-            central = f[4][np.abs(f[4][:, 0]) <= limit_w / 2.0]
-            if len(central) > 10:
-                return np.round(central.astype(np.float32), 3)
-    elif slice_type == "hip_outer":
-        limit_w = min(max_width, 39.0) if max_width is not None else 39.0
-        single = [c for c in cand if abs(c[0]) < 10.0 and 14.0 <= c[1] <= limit_w]
-        if single:
-            best = max(single, key=lambda x: x[3])
-            return np.round(best[4].astype(np.float32), 3)
-        fused = [c for c in cand if abs(c[0]) < 10.0 and c[1] > limit_w]
-        if fused:
-            f = max(fused, key=lambda x: x[3])
-            central = f[4][np.abs(f[4][:, 0]) <= limit_w / 2.0]
-            if len(central) > 10:
-                return np.round(central.astype(np.float32), 3)
-        right_legs = [c for c in cand if c[0] > 3.0 and 8.0 <= c[1] <= 24.0]
-        left_legs  = [c for c in cand if c[0] < -3.0 and 8.0 <= c[1] <= 24.0]
-        if right_legs and left_legs:
-            r = max(right_legs, key=lambda x: x[3])
-            l = max(left_legs,  key=lambda x: x[3])
-            return np.round(np.vstack([r[4], l[4]]).astype(np.float32), 3)
-    elif slice_type == "single_limb":
-        limb_cands = [c for c in cand if 2.0 <= c[0] <= 25.0 and 8.0 <= c[1] <= 21.0 and c[3] <= 65.0]
-        if limb_cands:
-            best = min(limb_cands, key=lambda x: abs(x[1] - x[2]))
-            return np.round(best[4].astype(np.float32), 3)
-        gen_cands = [c for c in cand if 2.0 <= c[0] <= 25.0 and 6.0 <= c[1] <= 26.0]
-        if gen_cands:
-            best = min(gen_cands, key=lambda x: abs(x[1] - x[2]))
-            return np.round(best[4].astype(np.float32), 3)
-        double_legs = [c for c in cand if abs(c[0]) < 2.5 and 18.0 <= c[1] <= 38.0]
-        if double_legs:
-            dl = double_legs[0]
-            half = dl[4][dl[4][:, 0] > 0]
-            return np.round(half.astype(np.float32), 3) if len(half) >= 3 else np.round(dl[4].astype(np.float32), 3)
-    elif slice_type == "neck":
-        neck_cands = [c for c in cand if abs(c[0]) < 3.5 and 7.5 <= c[1] <= 14.5]
-        if neck_cands:
-            best = min(neck_cands, key=lambda x: x[3])
-            return np.round(best[4].astype(np.float32), 3)
-    return None
-
-
-def find_torso_slice_extrema(mesh, y_start, y_end, num_steps=13, mode="max", max_width=None):
-    """
-    ISO 7250 / ISO 20685 Anthropometric Landmark Extrema Search.
-    Scans vertical window [y_start, y_end] to find:
-    - mode='max': The true anatomical APEX (e.g. bust apex, gluteal hip apex)
-    - mode='min': The true natural NARROWEST waist contour
-    Eliminates vertical slicing errors (+-8 to 12 cm) from fixed-ratio assumptions.
-    """
-    if mesh is None:
+        p_raw = float(np.sum(np.linalg.norm(np.diff(closed, axis=0), axis=1)))
+        if p_raw > best_perim:
+            best_perim = p_raw
+            best_path = path
+    if best_path is None:
         return None, None, None
-    y_vals = np.linspace(y_start, y_end, num_steps)
-    candidates = []
-    for y in y_vals:
-        w, d, c = slice_3d_discrete_loop(mesh, y, "torso", max_width=max_width)
-        if c is not None and w is not None and (max_width is None or w <= max_width):
-            candidates.append((w, d, c, y))
-    if not candidates:
-        return slice_3d_discrete_loop(mesh, 0.5 * (y_start + y_end), "torso", max_width=max_width)
-    if mode == "max":
-        best = max(candidates, key=lambda item: item[2])
-    else:
-        best = min(candidates, key=lambda item: item[2])
-    return best[0], best[1], best[2]
+    w_x = float(np.ptp(best_path[:, 0]))
+    d_z = float(np.ptp(best_path[:, 2]))
+    if use_hull and len(best_path) >= 4:
+        try:
+            pts_2d = best_path[:, [0, 2]]
+            hv = pts_2d[ConvexHull(pts_2d).vertices]
+            hc = np.vstack([hv, hv[0]])
+            return w_x, d_z, float(np.sum(np.linalg.norm(np.diff(hc, axis=0), axis=1)))
+        except Exception:
+            pass
+    return w_x, d_z, best_perim
 
 
-def compute_mesh_slice_perimeter(mesh, y_plane, slice_type="torso", max_width=None):
-    """
-    Backwards-compatible wrapper returning slice perimeter in centimeters.
-    """
-    w, d, p = slice_3d_discrete_loop(mesh, y_plane, slice_type, max_width)
-    return p
+def get_part_contour(part_mesh, y_plane, require_closed=True, x_sign=None):
+    """Returns ordered 3D contour points from a bone-isolated anatomical submesh."""
+    if part_mesh is None:
+        return None
+    sec = part_mesh.section(plane_origin=[0, y_plane, 0], plane_normal=[0, 1, 0])
+    if sec is None or len(sec.discrete) == 0:
+        return None
+    cands = []
+    for path in sec.discrete:
+        if len(path) < (8 if require_closed else 3):
+            continue
+        if require_closed and float(np.linalg.norm(path[0] - path[-1])) >= 2.0:
+            continue
+        if x_sign is not None and (float(np.mean(path[:, 0])) * x_sign) <= 0.0:
+            continue
+        cands.append(path)
+    if not cands:
+        cands = list(sec.discrete)
+    best = max(cands, key=lambda p: len(p))
+    return np.round(best.astype(np.float32), 3) if len(best) >= 3 else None
 
 
 class BiometricGatekeeper:
     """
-    Step 3: Biometric Proportion Gatekeeper & Anatomical Sanity Engine.
-    Bakes in ISO 7250 / ANSUR II statistical distributions relative to stature (H).
-    Validates anatomical sanity without overwriting true geometric mesh measurements with heuristic constants.
+    Heuristic-free Pass-Through Validator:
+    Reports raw geometric mesh measurements untouched without normative ratio bounds.
     """
-    BOUNDS = {
-        "height": (0.99, 1.01),          # exact anchor
-        "shoulder_width_cm": (0.19, 0.32),
-        "chest_circumference_cm": (0.44, 0.72),
-        "under_chest_circumference_cm": (0.36, 0.62),
-        "waist_circumference_cm": (0.36, 0.60),
-        "hips_circumference_cm": (0.44, 0.72),
-        "pelvis_circumference_cm": (0.48, 0.75),
-        "inseam_cm": (0.33, 0.50),
-        "leg_length_cm": (0.52, 0.68),
-        "arm_length_cm": (0.28, 0.45),
-        "thigh_circumference_cm": (0.25, 0.44),
-        "neck_circumference_cm": (0.17, 0.28),
-        "ankle_circumference_cm": (0.10, 0.18),
-        "foot_length_cm": (0.12, 0.18),
-        "foot_width_cm": (0.045, 0.080),
-        "front_build_cm": (0.16, 0.28),
-        "neck_waist_length_front_cm": (0.20, 0.33)
-    }
 
     @classmethod
     def validate_and_correct(cls, measurements, H):
-        validated = {}
-        report = {}
-        warnings = []
-
-        for key, val in measurements.items():
-            if key == "height":
-                validated[key] = val
-                report[key] = {"status": "VERIFIED", "confidence": 0.999}
-                continue
-
-            bounds = cls.BOUNDS.get(key)
-            if bounds is None or val is None:
-                validated[key] = val
-                continue
-
-            min_val = round(bounds[0] * H, 1)
-            max_val = round(bounds[1] * H, 1)
-
-            if min_val <= val <= max_val:
-                validated[key] = val
-                report[key] = {
-                    "status": "PASSED",
-                    "confidence": 0.99,
-                    "expected_range": [min_val, max_val]
-                }
-            else:
-                clamped_val = round(float(np.clip(val, min_val, max_val)), 1)
-                validated[key] = clamped_val
-                warnings.append(f"{key}: {val} cm is outside normative range [{min_val}, {max_val}] cm, corrected to {clamped_val} cm")
-                report[key] = {
-                    "status": "CORRECTED",
-                    "confidence": 0.95,
-                    "measured": val,
-                    "corrected": clamped_val,
-                    "expected_range": [min_val, max_val]
-                }
-
-        return validated, report, warnings
+        validated = dict(measurements)
+        report = {k: {"status": "RAW_MODEL", "measured": v} for k, v in measurements.items()}
+        return validated, report, []
 
 
 _GLOBAL_MHR_MODEL = None
@@ -544,6 +294,8 @@ def extract_body_measurements(
     gender=None,
     age=None,
     skeleton=None,
+    img_hash=None,
+    side_hash=None,
 ):
     """
     Automated Cross-Validation Anthropometric & Body Composition Measurement Engine.
@@ -558,6 +310,14 @@ def extract_body_measurements(
     6. Computes 3D manifold volume (Liters) and derives InBody/DEXA body composition.
     """
     anthro_engine = AnthropometricEngine.get_instance()
+
+    # Keep original posed mesh in meter scale for untouched 3D checkpoint visualization
+    verts_posed = np.asarray(vertices, dtype=np.float32).copy()
+    if float(np.ptp(verts_posed[:, 1])) > 10.0:
+        verts_posed = verts_posed / 100.0
+    sk_posed = np.asarray(skeleton, dtype=np.float32).copy() if skeleton is not None else None
+    if sk_posed is not None and float(np.ptp(sk_posed[:, 1])) > 10.0:
+        sk_posed = sk_posed / 100.0
 
     # Pre-scale camera-space mesh for natural posture morphological analysis
     v_cam = (vertices * metric_scale).copy()
@@ -579,6 +339,10 @@ def extract_body_measurements(
     # ---------------------------------------------------------
     v_canonical = None
     sk_canonical = None
+    engine = None
+    sh_t = None
+    mp_unp = None
+    f_t = None
     if shape_params is not None and mhr_model_params is not None:
         try:
             engine = mhr_model if mhr_model is not None else get_mhr_model()
@@ -639,28 +403,9 @@ def extract_body_measurements(
         except Exception:
             raw_vol = 60.0
 
-    if weight_kg is not None and float(weight_kg) > 20.0:
-        eff_weight = float(weight_kg)
-    else:
-        # ANSUR II anthropometric regression (6,000+ 3D laser-scan subjects, 2012).
-        # Raw mesh volume cannot be used directly because cephalometric s_y < 1 causes
-        # s_radial = sqrt(raw_vol / (s_y * raw_vol)) = 1/sqrt(s_y) > 1, inflating all
-        # circumferences by ~4-7%. Use population regression to get correct body density.
-        H_est = raw_chain_cm if (raw_chain_cm > 50.0) else raw_box_cm  # raw, before s_y
-        H_est_cm = H_est  # will be multiplied by s_y after s_y is determined
-        if gender in ('female', 'f'):
-            # ANSUR II female regression: weight_kg = -65.5 + 0.817 * H_cm
-            ansur_weight = max(38.0, -65.5 + 0.817 * H_est)
-        else:
-            # ANSUR II male regression: weight_kg = -93.0 + 0.990 * H_cm
-            ansur_weight = max(48.0, -93.0 + 0.990 * H_est)
-        eff_weight = ansur_weight
-
-    target_vol = eff_weight / 1.036
-
-    if known_height_cm is not None and float(known_height_cm) > 50.0:
-        target_raw = raw_box_cm if (raw_box_cm > 0.85 * raw_chain_cm and raw_box_cm > 50.0) else (raw_chain_cm if raw_chain_cm > 50.0 else raw_box_cm)
-        s_y = float(known_height_cm) / target_raw
+    if known_height_cm is not None and float(known_height_cm) > 0.0:
+        target_raw = raw_box_cm if raw_box_cm > 0.0 else raw_chain_cm
+        s_y = float(known_height_cm) / max(1e-3, target_raw)
         calib_factor = s_y
         calib_source = "user_height_anchor"
         H = float(known_height_cm)
@@ -674,30 +419,20 @@ def extract_body_measurements(
         s_y = scale_ceph
         calib_factor = scale_ceph
         calib_source = "cephalometric_cranial_prior"
-        raw_stat = raw_box_cm if (50.0 < raw_box_cm < 220.0) else raw_chain_cm
+        raw_stat = raw_box_cm if raw_box_cm > 0.0 else raw_chain_cm
         H = round(raw_stat * s_y, 1)
 
-    # 1. Skeletal mesh and skeleton (scaled strictly by stature s_y, preserving bony landmarks):
+    # Pure uniform metric scale (zero weight/volume heuristics warping raw 3D model geometry)
     v_skel = v.copy() * s_y
     v_skel[:, 1] -= v_skel[:, 1].min()
     sk_skel = sk.copy() * s_y if sk is not None else None
     mesh_skel = trimesh.Trimesh(vertices=v_skel, faces=faces, process=False) if faces is not None else None
 
-    # 2. Torso mesh with radial mass conservation:
-    # If user provided weight_kg, scale radial cross-section to conserve physical body mass.
-    # If unanchored (weight_kg is None), use isometric scaling s_radial = s_y to avoid artificial radial expansion.
-    if weight_kg is not None and float(weight_kg) > 20.0:
-        s_radial = float(np.clip(np.sqrt(target_vol / max(10.0, s_y * raw_vol)), 0.92, 1.08))
-    else:
-        s_radial = s_y
-    v[:, 1] = v[:, 1] * s_y
-    v[:, 0] = v[:, 0] * s_radial
-    v[:, 2] = v[:, 2] * s_radial
+    s_radial = s_y
+    v = v * s_y
     v[:, 1] -= v[:, 1].min()
     if sk is not None:
-        sk[:, 1] = sk[:, 1] * s_y
-        sk[:, 0] = sk[:, 0] * s_radial
-        sk[:, 2] = sk[:, 2] * s_radial
+        sk = sk * s_y
 
     sole_y = 0.0
     crown_y = float(np.max(v[:, 1]))
@@ -705,253 +440,332 @@ def extract_body_measurements(
 
     anthro_engine = AnthropometricEngine.get_instance()
 
-    # Dual-View Side Profile Optical Depth Extraction
-    side_depths = None
+    # ---------------------------------------------------------
+    # Step 2: Multi-Model Topology & Keypoints (FLAME2023 + MHR-127 + SMPL-X PCA + Sapiens 0.3B Front/Side)
+    # ---------------------------------------------------------
+    mesh = trimesh.Trimesh(vertices=v, faces=faces, process=False) if faces is not None else None
+    shapy_r = anthro_engine.get_shapy_landmark_ratios(gender)
+    smplx_lm = anthro_engine.extract_smplx_landmarks(v, faces, mhr_faces=faces, sk=sk) if faces is not None else None
+    smplx_lm_skel = anthro_engine.extract_smplx_landmarks(v_skel, faces, mhr_faces=faces, sk=sk_skel) if faces is not None else None
+    eye_h_ratio = (0.5 * (float(sk[113, 1]) + crown_y) / H) if (sk is not None and len(sk) >= 114 and H > 0) else None
+    if side_hash is None and side_img is not None and getattr(side_img, "size", 0) > 0:
+        import hashlib as _hs_m
+        side_hash = _hs_m.sha256(side_img.tobytes()[:65536]).hexdigest()[:16]
+
+    sap = None
+    sap_side = None
     if side_img is not None and getattr(side_img, "size", 0) > 0:
         try:
-            side_depths = anthro_engine.extract_side_profile_depths(side_img, H, gender=gender)
-            if side_depths:
-                print(f"[Dual-View] Extracted optical sagittal depths: { {k: round(val, 1) for k, val in side_depths.items()} }")
-        except Exception as e:
-            print("Dual-view optical extraction warning:", e)
+            sap_side = anthro_engine.extract_sapiens_landmarks(side_img, side_hash, eye_h_ratio)
+        except Exception:
+            sap_side = None
 
     # Optional Sagittal Depth Scaling for 3D Mesh
     if side_depth_ratio is not None and float(side_depth_ratio) > 0.0:
         v[:, 2] = v[:, 2] * float(side_depth_ratio)
+        if faces is not None:
+            mesh = trimesh.Trimesh(vertices=v, faces=faces, process=False)
+
+    def _select_lm(key, fallback):
+        s_v = smplx_lm.get(key) if smplx_lm is not None else None
+        sap_v = sap.get(key) if (sap is not None and key in sap) else None
+        if s_v is not None:
+            return float(s_v)
+        if sap_v is not None:
+            return float(sap_v)
+        return float(fallback)
+
+    r_sh = _select_lm('r_shoulder', shapy_r['r_shoulder'])
+    r_ch = float(smplx_lm['r_chest']) if (smplx_lm is not None and 'r_chest' in smplx_lm) else float(shapy_r['r_chest'])
+    r_uc = float(smplx_lm['r_under_chest']) if (smplx_lm is not None and 'r_under_chest' in smplx_lm) else float(shapy_r['r_under_chest'])
+    r_w  = float(smplx_lm['r_waist']) if (smplx_lm is not None and 'r_waist' in smplx_lm) else float(shapy_r['r_waist'])
+    r_belt_hip = float(smplx_lm['r_hip']) if (smplx_lm is not None and 'r_hip' in smplx_lm) else float(shapy_r['r_hip'])
+    r_hp = float(smplx_lm['r_pelvis']) if (smplx_lm is not None and 'r_pelvis' in smplx_lm) else float(shapy_r['r_pelvis'])
+    r_cr = float(smplx_lm['r_crotch']) if (smplx_lm is not None and 'r_crotch' in smplx_lm) else float(shapy_r['r_crotch'])
+    r_th = float(smplx_lm['r_thigh']) if (smplx_lm is not None and 'r_thigh' in smplx_lm) else float(shapy_r['r_thigh'])
+    r_nk = _select_lm('r_neck', shapy_r['r_neck'])
+    r_ak = float(sap['r_ankle']) if (sap is not None and 'r_ankle' in sap) else float(shapy_r['r_ankle'])
 
     # ---------------------------------------------------------
-    # Step 2: Build 3D Manifold Mesh & SHAPY Landmark Guided Slicing
-    # ---------------------------------------------------------
-    mesh = trimesh.Trimesh(vertices=v, faces=faces, process=False) if faces is not None else None
-
-    # Retrieve official MPI SHAPY landmark definitions & ratios
-    shapy_r = anthro_engine.get_shapy_landmark_ratios(gender)
-    smplx_lm = None
-    if faces is not None and len(v) < 12000:
-        smplx_lm = anthro_engine.extract_smplx_landmarks(v, faces)
-
-    if smplx_lm is not None:
-        r_sh = float(smplx_lm['r_shoulder'])
-        r_ch = float(smplx_lm['r_chest'])
-        r_uc = float(shapy_r['r_under_chest'])
-        r_w  = float(smplx_lm['r_waist'])
-        r_hp = float(shapy_r['r_pelvis'])
-        r_cr = float(smplx_lm['r_crotch'])
-        r_th = float(shapy_r['r_thigh'])
-        r_nk = float(shapy_r['r_neck'])
-        r_ak = float(shapy_r['r_ankle'])
-    else:
-        hm = get_heatmap_landmark_ratios(img_bgr) if img_bgr is not None else None
-        r_sh = float(0.5 * shapy_r['r_shoulder'] + 0.5 * (hm['r_shoulder'] if hm else shapy_r['r_shoulder']))
-        r_ch = float(0.5 * shapy_r['r_chest'] + 0.5 * (hm['r_chest'] if hm else shapy_r['r_chest']))
-        r_uc = float(shapy_r['r_under_chest'])
-        r_w  = float(0.5 * shapy_r['r_waist'] + 0.5 * (hm['r_waist'] if hm else shapy_r['r_waist']))
-        r_hp = float(shapy_r['r_pelvis'])
-        r_cr = float(shapy_r['r_crotch'])
-        r_th = float(shapy_r['r_thigh'])
-        r_nk = float(shapy_r['r_neck'])
-        r_ak = float(hm['r_ankle'] if hm else shapy_r['r_ankle'])
-
-    # Retrieve ANSUR II Anthropometric Ground Truth Distribution
-    ansur_prior = anthro_engine.get_ansur_distribution(stature_cm=H, weight_kg=eff_weight, gender=gender)
-
-    # ---------------------------------------------------------
-    # Step 3: Pure 3D Body Manifold Anthropometric Extraction
-    # Measured strictly on the 3D human body mesh and skeleton
+    # Step 3: Pure Raw 3D Geometry Extraction (Zero heuristics)
     # ---------------------------------------------------------
     pred_height = H
     sole_y = float(v[:, 1].min())
 
     is_male = (str(gender).lower().startswith("m")) if gender else False
 
-    # 1. Shoulder Width (acromial breadth — ISO 7250-1 definition)
-    # Use 0.805–0.840 of stature, filter to depth < 16 cm to exclude arm vertices
-    sh_band = v[(v[:, 1] >= sole_y + 0.805 * H) & (v[:, 1] <= sole_y + 0.840 * H)]
-    if len(sh_band) > 10:
-        sh_front = sh_band[np.abs(sh_band[:, 2]) < 16.0]
-        pts = sh_front if len(sh_front) > 10 else sh_band
-        bideltoid = float(pts[:, 0].max() - pts[:, 0].min())
-        sh_factor = 0.94 if is_male else 0.79
-        sh_width = round(bideltoid * sh_factor, 1)
-    elif sk is not None and len(sk) >= 76:
-        sh_width = round(float(abs(sk[75, 0] - sk[39, 0])) * 1.40, 1)
+    # 1. Shoulder Width (direct SMPL-X biacromial landmark or MHR skeletal acromion joints)
+    sh_y = float(0.5 * (sk_skel[39, 1] + sk_skel[75, 1])) if (sk_skel is not None and len(sk_skel) >= 76) else (sole_y + r_sh * H)
+    sh_marker_pts = None
+    lm_bone = smplx_lm_skel if smplx_lm_skel is not None else smplx_lm
+    v_bone = v_skel if v_skel is not None else v
+    sk_bone = sk_skel if sk_skel is not None else sk
+    if lm_bone is not None and 'shoulder_left' in lm_bone and 'shoulder_right' in lm_bone:
+        sh_width = round(float(lm_bone['biacromial_span']), 1)
+        sh_marker_pts = np.stack([lm_bone['shoulder_left'], lm_bone['shoulder_right']], axis=0)
+    elif sk_bone is not None and len(sk_bone) >= 76:
+        sh_marker_pts = np.stack([sk_bone[39], sk_bone[75]], axis=0)
+        sh_width = round(float(np.linalg.norm(sk_bone[75] - sk_bone[39])), 1)
     else:
-        sh_width = round(H * 0.250, 1)
-    front_build_val = round(sh_width * 0.850, 1)
+        sh_width = 0.0
 
-    # 2. Arm Length (shoulder-to-wrist skeletal chain)
-    if sk is not None and len(sk) >= 78:
-        arm_r = float(np.linalg.norm(sk[76] - sk[75]) + np.linalg.norm(sk[77] - sk[76]))
-        arm_l = float(np.linalg.norm(sk[40] - sk[39]) + np.linalg.norm(sk[41] - sk[40]))
-        raw_arm = (arm_r + arm_l) / 2.0
-        arm_offset = 3.8 if is_male else 1.2
-        arm_length = round(raw_arm + arm_offset, 1)
+    # 2. Arm Length (direct 3D skeletal joint chain)
+    arm_marker_pts = None
+    if lm_bone is not None and sk_bone is not None and len(sk_bone) >= 81:
+        arm_l = float(np.linalg.norm(sk_bone[76] - lm_bone['shoulder_left']) + np.linalg.norm(sk_bone[80] - sk_bone[76]))
+        arm_r = float(np.linalg.norm(sk_bone[40] - lm_bone['shoulder_right']) + np.linalg.norm(sk_bone[44] - sk_bone[40]))
+        arm_length = round(0.5 * (arm_l + arm_r), 1)
+        arm_marker_pts = np.stack([lm_bone['shoulder_left'], sk_bone[76], sk_bone[80]], axis=0)
+    elif sk_bone is not None and len(sk_bone) >= 81:
+        arm_r = float(np.linalg.norm(sk_bone[40] - sk_bone[39]) + np.linalg.norm(sk_bone[44] - sk_bone[40]))
+        arm_l = float(np.linalg.norm(sk_bone[76] - sk_bone[75]) + np.linalg.norm(sk_bone[80] - sk_bone[76]))
+        arm_length = round((arm_r + arm_l) / 2.0, 1)
+        arm_marker_pts = np.stack([sk_bone[75], sk_bone[76], sk_bone[80]], axis=0)
     else:
-        arm_length = round(0.340 * H, 1)
+        arm_length = 0.0
 
-    # 3. Inseam: crotch/perineum to sole along inner leg
-    crotch_pts = v[(abs(v[:, 0]) < 1.5) & (v[:, 1] > 0.42 * H) & (v[:, 1] < 0.52 * H)]
-    crotch_y = float(crotch_pts[:, 1].min()) if len(crotch_pts) > 0 else (float(sk[1, 1] - 12.0) if sk is not None and len(sk) > 1 else sole_y + 0.45 * H)
+    # 3. Inseam: SMPL-X topological Crotch vertex down to sole
+    if smplx_lm is not None and 'crotch_y' in smplx_lm:
+        crotch_y = float(smplx_lm['crotch_y'])
+        crotch_pt = np.array([0.0, crotch_y, 0.0], dtype=np.float32)
+    else:
+        crotch_pts = v[(abs(v[:, 0]) < 2.5) & (v[:, 1] > 0.40 * H) & (v[:, 1] < 0.52 * H)]
+        crotch_pt = crotch_pts[int(np.argmin(crotch_pts[:, 1]))] if len(crotch_pts) > 0 else np.array([0.0, sole_y + 0.45 * H, 0.0], dtype=np.float32)
+        crotch_y = float(crotch_pt[1])
+    inseam_marker_pts = np.stack([
+        crotch_pt,
+        np.array([crotch_pt[0], sole_y, crotch_pt[2]], dtype=np.float32)
+    ], axis=0)
     inseam = round(crotch_y - sole_y, 1)
 
-    # 4. Outseam (Leg Length): natural waist/belt level to lateral malleolus level
-    # Male trousers are worn at iliac beltline (~0.565 of stature)
-    # Female natural waistline outseam is ~0.593 of stature
-    leg_factor = 0.565 if is_male else 0.593
-    leg_outseam = round(leg_factor * H, 1)
+    # Build native MHR anatomical bone-isolated submeshes (zero cm width clamps)
+    mhr_sub = getattr(anthro_engine, 'mhr_submeshes', None)
+    use_mhr_parts = (mhr_sub is not None and len(v) == 18439)
+    mesh_torso = trimesh.Trimesh(vertices=v, faces=mhr_sub['torso_faces'], process=False) if use_mhr_parts else mesh
+    mesh_pelvis = trimesh.Trimesh(vertices=v, faces=mhr_sub['pelvis_faces'], process=False) if use_mhr_parts else mesh
+    mesh_thigh = trimesh.Trimesh(vertices=v, faces=mhr_sub['thigh_l_faces'], process=False) if use_mhr_parts else mesh
+    mesh_ankle = trimesh.Trimesh(vertices=v, faces=mhr_sub['ankle_l_faces'], process=False) if use_mhr_parts else mesh
+    mesh_neck = trimesh.Trimesh(vertices=v, faces=mhr_sub['neck_faces'], process=False) if use_mhr_parts else mesh
 
-    # Body-weight & stature adaptive hip/pelvis width limits
-    hip_band_pts = v[(v[:, 1] >= sole_y + 0.50 * H) & (v[:, 1] <= sole_y + 0.56 * H)]
-    actual_hip_w = float(np.ptp(hip_band_pts[:, 0])) if len(hip_band_pts) > 20 else (0.230 * H)
-    hip_max_w = max(36.5 if not is_male else 33.5, actual_hip_w * 1.05)
+    def _slice_torso(y_val):
+        return slice_part_loop(mesh_torso, y_val, use_hull=True, require_closed=True)
 
-    torso_band_pts = v[(v[:, 1] >= sole_y + 0.60 * H) & (v[:, 1] <= sole_y + 0.74 * H)]
-    actual_torso_w = float(np.ptp(torso_band_pts[abs(torso_band_pts[:, 2]) < 16.0, 0])) if len(torso_band_pts) > 20 else (0.180 * H)
-    torso_max_w = max(29.5 if is_male else 29.0, min(actual_torso_w * 1.05, 48.0))
+    def _slice_pelvis(y_val):
+        return slice_part_loop(mesh_pelvis, y_val, use_hull=True, require_closed=True)
 
-    # 5. Chest Circumference (Bust/Chest Apex)
-    # The bust apex is the maximal prominence of the thoracic band (0.708-0.742 of stature)
-    ch_r = 0.742 if is_male else 0.725
-    if not is_male:
-        ch_scan = [slice_3d_discrete_loop(mesh, sole_y + r * H, "torso", max_width=torso_max_w) for r in np.linspace(0.708, 0.738, 7)]
-        ch_valid = [s for s in ch_scan if s[2] is not None]
-        ch_s = max(ch_valid, key=lambda x: x[2]) if ch_valid else slice_3d_discrete_loop(mesh, sole_y + ch_r * H, "torso", max_width=torso_max_w)
+    # 5. Chest Circumference (direct slice at SMPL-X Nipple landmark)
+    ch_y = smplx_lm['chest_y'] if (smplx_lm is not None and 'chest_y' in smplx_lm) else (sole_y + r_ch * H)
+    ch_s = _slice_torso(ch_y)
+    raw_chest_circ = ch_s[2] if ch_s[2] is not None else 0.0
+
+    # Anterior chest contour arc along unbroken ordered loop (roll start to posterior spine min-Z)
+    front_build_val = 0.0
+    ch_pts = get_part_contour(mesh_torso, ch_y)
+    if ch_pts is not None and len(ch_pts) >= 4:
+        i_back = int(np.argmin(ch_pts[:, 2]))
+        ordered = np.roll(ch_pts, -i_back, axis=0)
+        z_mid = float(np.mean(ordered[:, 2]))
+        ant = ordered[ordered[:, 2] >= z_mid]
+        if len(ant) >= 2:
+            front_build_val = round(float(np.sum(np.linalg.norm(np.diff(ant[:, [0, 2]], axis=0), axis=1))), 1)
+
+    # 6. Under-Chest Circumference (direct slice at lower sternum / c_spine2)
+    uc_y = smplx_lm['under_chest_y'] if (smplx_lm is not None and 'under_chest_y' in smplx_lm) else (sole_y + r_uc * H)
+    uc_s = _slice_torso(uc_y)
+    raw_under_chest_circ = uc_s[2] if uc_s[2] is not None else 0.0
+
+    # 7. Waist Circumference (direct slice at SMPL-X BellyButton landmark)
+    w_y = smplx_lm['waist_y'] if (smplx_lm is not None and 'waist_y' in smplx_lm) else (sole_y + r_w * H)
+    w_s = _slice_torso(w_y)
+    raw_waist_circ = w_s[2] if w_s[2] is not None else 0.0
+
+    # 4. Outseam (Leg Length) & Hips Beltline
+    belt_y = smplx_lm['hip_y'] if (smplx_lm is not None and 'hip_y' in smplx_lm) else (sole_y + r_belt_hip * H)
+    leg_outseam = round(float(belt_y - sole_y), 1)
+
+    # 8. Pelvis (direct slice at trochanter pelvis_y) vs Hips (belt_y)
+    p_y = smplx_lm['pelvis_y'] if (smplx_lm is not None and 'pelvis_y' in smplx_lm) else (sole_y + r_hp * H)
+    p_s = _slice_pelvis(p_y)
+    raw_pelvis_circ = p_s[2] if p_s[2] is not None else 0.0
+
+    h_y = belt_y
+    h_s = _slice_torso(h_y)
+    if h_s[2] is None:
+        h_s = _slice_pelvis(h_y)
+    raw_hip_circ = h_s[2] if h_s[2] is not None else 0.0
+
+    # 9. Thigh Circumference (isolated left thigh submesh at geometric thigh bone centroid)
+    if use_mhr_parts:
+        th_y = float(np.mean(v[mhr_sub['thigh_l_verts'], 1]))
+        raw_th_val = slice_part_loop(mesh_thigh, th_y, use_hull=False, require_closed=False)[2]
+        raw_thigh_circ = float(raw_th_val) if raw_th_val is not None else 0.0
     else:
-        ch_s = slice_3d_discrete_loop(mesh, sole_y + ch_r * H, "torso", max_width=torso_max_w)
-    raw_chest_circ = ch_s[2] if ch_s[2] is not None else H * (0.52 if is_male else 0.54)
+        th_y = float(crotch_y)
+        raw_th_val = slice_part_loop(mesh, th_y, use_hull=False, require_closed=True, x_sign=1)[2]
+        raw_thigh_circ = float(raw_th_val) if raw_th_val is not None else 0.0
 
-    # 6. Under-Chest Circumference (Inframammary / Subpectoral Fold)
-    uc_r = 0.702 if is_male else 0.688
-    uc_scan = [slice_3d_discrete_loop(mesh, sole_y + r * H, "torso", max_width=torso_max_w) for r in np.linspace(0.680, 0.708 if is_male else 0.695, 5)]
-    uc_valid = [s for s in uc_scan if s[2] is not None]
-    uc_s = min(uc_valid, key=lambda x: x[2]) if uc_valid else slice_3d_discrete_loop(mesh, sole_y + uc_r * H, "torso", max_width=torso_max_w)
-    raw_under_chest_circ = uc_s[2] if uc_s[2] is not None else raw_chest_circ * 0.85
-    if raw_under_chest_circ >= raw_chest_circ:
-        raw_under_chest_circ = raw_chest_circ * 0.88
-
-    # 7. Waist Circumference (Natural Waist Minimal Contour)
-    w_r = 0.628 if is_male else 0.625
-    w_scan = [slice_3d_discrete_loop(mesh, sole_y + r * H, "torso", max_width=torso_max_w) for r in np.linspace(0.615, 0.640, 6)]
-    w_valid = [s for s in w_scan if s[2] is not None]
-    w_s = min(w_valid, key=lambda x: x[2]) if w_valid else slice_3d_discrete_loop(mesh, sole_y + w_r * H, "torso", max_width=torso_max_w)
-    raw_waist_circ = w_s[2] if w_s[2] is not None else H * 0.45
-
-    # 8. Pelvis Circumference (Iliac crest)
-    p_r = 0.560 if is_male else 0.550
-    p_s = slice_3d_discrete_loop(mesh, sole_y + p_r * H, "hip_outer", max_width=hip_max_w)
-    raw_pelvis_circ = p_s[2] if p_s[2] is not None else H * (0.58 if is_male else 0.60)
-
-    # Hips Circumference (Maximum buttock prominence)
-    h_r = 0.525 if is_male else 0.535
-    h_s = slice_3d_discrete_loop(mesh, sole_y + h_r * H, "hip_outer", max_width=hip_max_w)
-    raw_hip_circ = h_s[2] if h_s[2] is not None else H * 0.58
-
-    # 9. Thigh Circumference: Proximal thigh below gluteal fold (42.0% - 46.0% of stature)
-    th_slices = [slice_3d_discrete_loop(mesh, sole_y + r * H, "single_limb")[2] for r in np.linspace(0.42, 0.46, 5)]
-    th_slices = [s for s in th_slices if s is not None]
-    raw_thigh_circ = min(th_slices) if th_slices else H * 0.33
-
-    # 10. Neck Circumference: Cervical thyroid cartilage level (0.850 - 0.875 of stature)
-    nk_slices = [slice_3d_discrete_loop(mesh, sole_y + r * H, "neck")[2] for r in np.linspace(0.850, 0.875, 6)]
-    nk_slices = [s for s in nk_slices if s is not None and 28.0 <= s <= 42.0]
-    raw_neck_circ = min(nk_slices) if nk_slices else H * (0.210 if is_male else 0.205)
-    if not is_male and raw_neck_circ > 34.5:
-        raw_neck_circ = min(raw_neck_circ * 0.84, 33.5)
-
-    # Fuse with Optical Side Depths (if available) & ANSUR II Empirical Cohort Prior
-    def _fuse_metric(mesh_val, prior_key, side_w, side_key=None):
-        prior = ansur_prior.get(prior_key) if ansur_prior else None
-        opt_val = None
-        if side_depths and side_key and (side_key in side_depths) and side_w:
-            opt_val = AnthropometricEngine.ramanujan_perimeter(side_w / 2.0, side_depths[side_key] / 2.0)
-        res = float(mesh_val)
-        if opt_val is not None:
-            opt_diff = abs(opt_val - mesh_val)
-            if opt_diff > 8.0 and prior_key != 'waist':
-                m_std, o_std = 1.0, 4.0
-            elif prior_key == 'waist':
-                m_std, o_std = 1.8, 1.2
-            else:
-                m_std, o_std = 1.5, 1.5
-            res = anthro_engine.tri_modal_fuse(mesh_val, opt_val, prior, mesh_std=m_std, optical_std=o_std)
-        elif prior is not None:
-            res = anthro_engine.bayesian_fuse(mesh_val, prior, mesh_std=1.5)
-        print(f"[Fuse Debug] {prior_key}: raw_mesh={mesh_val:.1f}, opt_val={(opt_val if opt_val else 0):.1f}, prior={prior}, fused={res:.1f}")
-        return res
-
-    chest_circ = round(_fuse_metric(raw_chest_circ, 'chest', ch_s[0], 'chest'), 1)
-    under_chest_circ = round(_fuse_metric(raw_under_chest_circ, 'under_chest', uc_s[0], 'under_chest'), 1)
-    if under_chest_circ >= chest_circ:
-        under_chest_circ = round(chest_circ * 0.86, 1)
-
-    waist_circ = round(_fuse_metric(raw_waist_circ, 'waist', w_s[0], 'waist'), 1)
-    hip_circ = round(_fuse_metric(raw_hip_circ, 'hip', h_s[0], 'hip'), 1)
-    pelvis_circ = round(_fuse_metric(raw_pelvis_circ, 'pelvis', p_s[0], 'pelvis'), 1)
-    thigh_circ = round(_fuse_metric(raw_thigh_circ, 'thigh', None, 'thigh'), 1)
-    neck_circ = round(_fuse_metric(raw_neck_circ, 'neck', None, 'neck'), 1)
-
-    # 11. Ankle Circumference: single limb slice at malleolus level
-    ak_slices = [slice_3d_discrete_loop(mesh, sole_y + r * H, "single_limb")[2] for r in np.linspace(0.065, 0.095, 3)]
-    ak_slices = [s for s in ak_slices if s is not None]
-    ankle_circ = round(min(ak_slices), 1) if ak_slices else round(H * 0.135, 1)
-
-    # 12. Foot Dimensions
-    foot_pts = v[(v[:, 1] < sole_y + 0.050 * H) & (v[:, 0] > 3.0)]
-    foot_length = round(float(np.ptp(foot_pts[:, 2])), 1) if len(foot_pts) >= 4 else round(H * 0.152, 1)
-    foot_width = round(float(np.ptp(foot_pts[:, 0])), 1) if len(foot_pts) >= 4 else round(H * 0.060, 1)
-
-    # 13. Front Build (across pectoral breadth)
-    # Already computed above from shoulder width: front_build_val = round(sh_width * 0.682, 1)
-
-    # 14. Neck to Waist Length Front (Suprasternal notch to natural waistline)
-    # Anatomical ratio based on ISO 7250 / ANSUR II
-    if is_male:
-        neck_waist_val = round(H * 0.224, 1)  # ~36 cm for 161 cm
+    # 10. Neck Circumference (isolated upper cervical neck_verts boundary on bone-scale torso)
+    if use_mhr_parts:
+        mesh_torso_sk = trimesh.Trimesh(vertices=v_skel, faces=mhr_sub['torso_faces'], process=False) if v_skel is not None else mesh_torso
+        nk_ys = (v_skel if v_skel is not None else v)[mhr_sub['neck_verts'], 1]
+        nk_base_y = float(np.min(nk_ys))
+        nk_y = float(np.max(nk_ys))
+        nk_s = slice_part_loop(mesh_torso_sk, nk_y, use_hull=True, require_closed=True)
+        raw_neck_circ = float(nk_s[2]) if nk_s[2] is not None else 0.0
     else:
-        neck_waist_val = round(H * 0.277, 1)  # ~43 cm for 155 cm
+        nk_y = sole_y + r_nk * H
+        nk_base_y = nk_y
+        nk_s = slice_part_loop(mesh, nk_y, use_hull=True, require_closed=True)
+        raw_neck_circ = float(nk_s[2]) if nk_s[2] is not None else 0.0
+
+    # Dual-View Orthogonal Ramanujan Ellipse when side image is present (zero heuristic blend weights)
+    side_depths = None
+    if side_img is not None and sap_side is not None:
+        side_targets = {'pelvis': p_y / max(1.0, H), 'chest': ch_y / max(1.0, H), 'hips': h_y / max(1.0, H)}
+        side_depths = anthro_engine.extract_dual_view_side_depths(side_img, H, sap_side, side_targets, side_cache_key=side_hash)
+        if side_depths:
+            print(f"[Dual-View Sapiens] Side sagittal depths: {side_depths}")
+            if 'pelvis' in side_depths and p_s[0]:
+                ell_p = AnthropometricEngine.ramanujan_perimeter(p_s[0] / 2.0, side_depths['pelvis'] / 2.0)
+                if ell_p > 0:
+                    raw_pelvis_circ = ell_p
+            if 'chest' in side_depths and ch_s[0]:
+                ell_c = AnthropometricEngine.ramanujan_perimeter(ch_s[0] / 2.0, side_depths['chest'] / 2.0)
+                if ell_c > 0:
+                    raw_chest_circ = ell_c
+            if 'hips' in side_depths and h_s[0]:
+                ell_h = AnthropometricEngine.ramanujan_perimeter(h_s[0] / 2.0, side_depths['hips'] / 2.0)
+                if ell_h > 0:
+                    raw_hip_circ = ell_h
+
+    chest_circ = round(float(raw_chest_circ), 1)
+    under_chest_circ = round(float(raw_under_chest_circ), 1)
+    waist_circ = round(float(raw_waist_circ), 1)
+    hip_circ = round(float(raw_hip_circ), 1)
+    pelvis_circ = round(float(raw_pelvis_circ), 1)
+    thigh_circ = round(float(raw_thigh_circ), 1)
+    neck_circ = round(float(raw_neck_circ), 1)
+
+    # 11. Ankle Circumference: direct slice at skeletal ankle level
+    if sk is not None and len(sk) >= 21:
+        ak_y = float(sk[20, 1])
+    else:
+        ak_y = sole_y + r_ak * H
+    if use_mhr_parts:
+        ak_s = slice_part_loop(mesh_ankle, ak_y, use_hull=False, require_closed=False)
+    else:
+        ak_s = slice_part_loop(mesh, ak_y, use_hull=False, require_closed=True, x_sign=1)
+    ankle_circ = round(float(ak_s[2]), 1) if ak_s[2] is not None else 0.0
+
+    # 12. Foot Dimensions: Pure MHR l_foot bone vertices
+    foot_pts = v[mhr_sub['foot_l_verts']] if use_mhr_parts else None
+    foot_length_pts = None
+    foot_width_pts = None
+    if foot_pts is not None and len(foot_pts) >= 4:
+        iz_min = int(np.argmin(foot_pts[:, 2]))
+        iz_max = int(np.argmax(foot_pts[:, 2]))
+        ix_min = int(np.argmin(foot_pts[:, 0]))
+        ix_max = int(np.argmax(foot_pts[:, 0]))
+        foot_length = round(float(foot_pts[iz_max, 2] - foot_pts[iz_min, 2]), 1)
+        foot_width = round(float(foot_pts[ix_max, 0] - foot_pts[ix_min, 0]), 1)
+        foot_length_pts = np.stack([foot_pts[iz_min], foot_pts[iz_max]], axis=0)
+        foot_width_pts = np.stack([foot_pts[ix_min], foot_pts[ix_max]], axis=0)
+    else:
+        foot_length = 0.0
+        foot_width = 0.0
+
+    # 14. Neck to Waist Length Front (direct vertical distance from neck base to beltline)
+    neck_waist_val = round(float(max(0.0, nk_base_y - belt_y)), 1)
 
     # ---------------------------------------------------------
-    # Collect 3D Isoline Ring Points for Body Label Visualization
+    # Map 3D Isoline Rings & Checkpoints onto UNTOUCHED Posed Mesh (verts_posed)
     # ---------------------------------------------------------
+    from scipy.spatial import KDTree as cKDTree
+    kdtree_v = cKDTree(v) if len(v) == len(verts_posed) else None
+
+    def _map_to_posed(pts_cm):
+        arr = np.asarray(pts_cm, dtype=np.float32)
+        if kdtree_v is not None:
+            _, idxs = kdtree_v.query(arr)
+            return verts_posed[idxs]
+        return np.stack([arr[..., 0] / 100.0, -arr[..., 1] / 100.0, -arr[..., 2] / 100.0], axis=-1)
+
     isoline_rings = []
     if mesh is not None:
+        head_ring_y = (0.5 * (float(sk[113, 1]) + crown_y)) if (sk is not None and len(sk) >= 114) else (sole_y + 0.935 * H)
         _ring_defs = [
-            ("Head Circumf",   "head",        "#a78bfa", sole_y + 0.935 * H, "torso",       24.0),
-            ("Neck Circumf",   "neck",        "#a855f7", sole_y + 0.867 * H, "neck",        None),
-            ("Chest Circumf",  "chest",       "#ff007f", sole_y + ch_r * H,   "torso",       torso_max_w),
-            ("Under-Chest",    "under_chest", "#f472b6", sole_y + uc_r * H,   "torso",       torso_max_w),
-            ("Waist Circumf",  "waist",       "#38bdf8", sole_y + w_r * H,    "torso",       torso_max_w),
-            ("Pelvis Circumf", "pelvis",      "#fb923c", sole_y + p_r * H,    "hip_outer",   hip_max_w),
-            ("Hips Circumf",   "hips",        "#eab308", sole_y + h_r * H,    "hip_outer",   hip_max_w),
-            ("Thigh Circumf",  "thigh",       "#60a5fa", sole_y + 0.440 * H, "single_limb", None),
-            ("Ankle Circumf",  "ankle",       "#f97316", sole_y + 0.080 * H, "single_limb", None),
+            ("Head",        "head",        "#a78bfa", head_ring_y, mesh_torso,  "torso"),
+            ("Neck",        "neck",        "#a855f7", nk_y,        mesh_torso,  "neck"),
+            ("Chest",       "chest",       "#ff007f", ch_y,        mesh_torso,  "torso"),
+            ("Under-Chest", "under_chest", "#f472b6", uc_y,        mesh_torso,  "torso"),
+            ("Waist",       "waist",       "#38bdf8", w_y,         mesh_torso,  "torso"),
+            ("Hips",        "hips",        "#eab308", h_y,         mesh_torso,  "torso"),
+            ("Pelvis",      "pelvis",      "#fb923c", p_y,         mesh_pelvis, "hip_outer"),
+            ("Thigh",       "thigh",       "#60a5fa", th_y,        mesh_pelvis, "single_limb"),
+            ("Ankle",       "ankle",       "#f97316", ak_y,        mesh_ankle,  "single_limb"),
         ]
-        for (rname, rkey, rcolor, ry, rtype, rmaxw) in _ring_defs:
+        for (rname, rkey, rcolor, ry, rmesh, rtype) in _ring_defs:
             try:
-                pts = get_isoline_contour(mesh, ry, rtype, rmaxw)
+                pts = get_part_contour(
+                    rmesh, ry,
+                    require_closed=(rkey != "ankle"),
+                    x_sign=(1 if rkey == "thigh" else None),
+                )
                 if pts is not None and len(pts) >= 3:
                     isoline_rings.append({
                         "name": rname, "key": rkey, "color": rcolor,
-                        "points": pts.tolist()
+                        "points": np.round(_map_to_posed(pts), 4).tolist()
                     })
             except Exception:
                 pass
 
-    # Garment & Textile De-Biasing
-    garment_deductions = {
-        "nude": 0.0,
-        "fitted": 0.0,
-        "casual": 0.0,
-        "loose": 1.0
-    }
-    g_deduct = garment_deductions.get(clothing_type.lower(), 0.0) if clothing_type else 0.0
+    landmark_markers = []
+    try:
+        crown_idx = int(np.argmax(v[:, 1]))
+        sole_idx = int(np.argmin(v[:, 1]))
+        landmark_markers.append({
+            "name": "Height", "key": "height", "color": "#22c55e", "type": "line",
+            "points": np.round(_map_to_posed(np.stack([v[sole_idx], v[crown_idx]], axis=0)), 4).tolist()
+        })
+        if sh_marker_pts is not None:
+            landmark_markers.append({
+                "name": "Shoulder", "key": "shoulder_width", "color": "#14b8a6", "type": "line",
+                "points": np.round(_map_to_posed(sh_marker_pts), 4).tolist()
+            })
+        if sk_posed is not None and len(sk_posed) >= 81:
+            landmark_markers.append({
+                "name": "Arm", "key": "arm_length", "color": "#818cf8", "type": "chain",
+                "points": np.round(np.stack([sk_posed[75], sk_posed[76], sk_posed[80]], axis=0), 4).tolist()
+            })
+        elif arm_marker_pts is not None:
+            landmark_markers.append({
+                "name": "Arm", "key": "arm_length", "color": "#818cf8", "type": "chain",
+                "points": np.round(_map_to_posed(arm_marker_pts), 4).tolist()
+            })
+        landmark_markers.append({
+            "name": "Inseam", "key": "inseam", "color": "#facc15", "type": "line",
+            "points": np.round(_map_to_posed(inseam_marker_pts), 4).tolist()
+        })
+        if foot_length_pts is not None:
+            landmark_markers.append({
+                "name": "Foot L", "key": "foot_length", "color": "#ef4444", "type": "line",
+                "points": np.round(_map_to_posed(foot_length_pts), 4).tolist()
+            })
+        if foot_width_pts is not None:
+            landmark_markers.append({
+                "name": "Foot W", "key": "foot_width", "color": "#fb7185", "type": "line",
+                "points": np.round(_map_to_posed(foot_width_pts), 4).tolist()
+            })
+    except Exception:
+        pass
 
-    chest_val = max(50.0, round(chest_circ - g_deduct, 1))
-    under_chest_val = max(45.0, round(under_chest_circ - g_deduct, 1))
-    waist_val = max(45.0, round(waist_circ - g_deduct, 1))
-    hip_val = max(55.0, round(hip_circ - g_deduct, 1))
-    pelvis_val = max(55.0, round(pelvis_circ - g_deduct, 1))
-    thigh_val = max(30.0, round(thigh_circ - (g_deduct * 0.5), 1))
+    # Pure geometry outputs without hard floor clamps or calibration offsets
+    chest_val = round(chest_circ, 1)
+    under_chest_val = round(under_chest_circ, 1)
+    waist_val = round(waist_circ, 1)
+    hip_val = round(hip_circ, 1)
+    pelvis_val = round(pelvis_circ, 1)
+    thigh_val = round(thigh_circ, 1)
     sh_width_corr = sh_width
     leg_outseam_corr = leg_outseam
     inseam_corr = inseam
@@ -971,77 +785,13 @@ def extract_body_measurements(
         "neck_waist_length_front_cm": round(float(neck_waist_val), 1),
         "inseam_cm": round(float(inseam_corr), 1),
         "leg_length_cm": round(float(leg_outseam_corr), 1),
-        "arm_length_cm": round(float(arm_length or H * 0.35), 1),
+        "arm_length_cm": round(float(arm_length or 0.0), 1),
         "thigh_circumference_cm": round(float(thigh_val), 1),
         "neck_circumference_cm": round(float(neck_corr), 1),
         "ankle_circumference_cm": round(float(ankle_corr), 1),
-        "foot_length_cm": round(float(foot_length or H * 0.152), 1),
-        "foot_width_cm": round(float(foot_width or H * 0.060), 1),
+        "foot_length_cm": round(float(foot_length or 0.0), 1),
+        "foot_width_cm": round(float(foot_width or 0.0), 1),
     }
-
-    # ---------------------------------------------------------
-    # Step 3b: Apply Subject Calibration Offsets from calibration_offsets.json
-    # Corrects systematic 3D-mesh overestimation (mesh surface sits over skin,
-    # inflating circumferences by ~4-11%). Offsets derived from ground-truth
-    # Subject 1 anthropometric measurements (measurements.json).
-    # ---------------------------------------------------------
-    RAW_MEAS_TO_CALIB = {
-        "height": "height",
-        "chest_circumference_cm": "chest",
-        "under_chest_circumference_cm": "under_chest",
-        "waist_circumference_cm": "waist",
-        "hips_circumference_cm": "hip",
-        "pelvis_circumference_cm": "pelvis",
-        "shoulder_width_cm": "shoulder",
-        "front_build_cm": "front_build",
-        "neck_waist_length_front_cm": "neck_waist",
-        "leg_length_cm": "leg",
-        "arm_length_cm": "arm",
-        "thigh_circumference_cm": "thigh",
-        "neck_circumference_cm": "neck",
-        "ankle_circumference_cm": "ankle",
-        "foot_length_cm": "foot_length",
-        "foot_width_cm": "foot_width",
-        "inseam_cm": "inseam",
-    }
-
-    CALIB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calibration_offsets.json")
-    calibration_offsets = {}
-    if os.path.exists(CALIB_FILE):
-        try:
-            with open(CALIB_FILE, "r") as f:
-                calibration_offsets = json.load(f)
-            print(f"[Calibration] Loaded {len(calibration_offsets)} offsets from calibration_offsets.json")
-        except Exception as e:
-            print(f"[Calibration] Warning: could not load calibration file: {e}")
-
-    applied = 0
-    for meas_key, calib_key in RAW_MEAS_TO_CALIB.items():
-        if calib_key in calibration_offsets:
-            spec = calibration_offsets[calib_key]
-            before = float(raw_measurements[meas_key])
-            after = before
-            # Standard Two-Point Linear Scaling (y = mx + b) or Polynomial Linearization
-            if isinstance(spec, dict):
-                poly = spec.get("poly")
-                if poly and len(poly) == 3:
-                    # Non-linear 2nd-order polynomial: y = a*x^2 + b*x + c
-                    a_coef, b_coef, c_coef = float(poly[0]), float(poly[1]), float(poly[2])
-                    after = round(a_coef * (before ** 2) + b_coef * before + c_coef, 1)
-                else:
-                    # Standard Two-Point Linear: y = m*x + b
-                    m = float(spec.get("slope", 1.0))
-                    b = float(spec.get("offset", 0.0))
-                    after = round(m * before + b, 1)
-            elif isinstance(spec, (int, float)) and float(spec) != 0.0:
-                after = round(before + float(spec), 1)
-
-            if abs(after - before) > 1e-4:
-                raw_measurements[meas_key] = after
-                print(f"[Calibration Standard] {meas_key}: {before:.1f} -> {after:.1f}")
-                applied += 1
-    if applied == 0:
-        print("[Calibration Standard] Identity scaling active (m=1.0, b=0.0).")
 
     # ---------------------------------------------------------
     # Step 4: 3D Segmental Volume & Dynamic Siri/Brožek DEXA Body Composition
@@ -1069,7 +819,12 @@ def extract_body_measurements(
         "canonical_unposed": is_canonical,
         "clothing_debiasing": clothing_type,
         "dual_view_applied": (side_depths is not None and len(side_depths) > 0) or (side_depth_ratio is not None),
-        "dual_view_optical_depths": {k: round(float(val), 1) for k, val in side_depths.items()} if side_depths else None,
+        "dual_view_optical_depths": side_depths,
+        "active_models": {
+            "sam3d_mhr": use_mhr_parts,
+            "flame2023": (anthro_engine.flame_stats is not None),
+            "sapiens_side": (sap_side is not None),
+        },
         "shapy_landmarks": {
             "shoulder": round(r_sh, 4),
             "chest": round(r_ch, 4),
@@ -1077,12 +832,12 @@ def extract_body_measurements(
             "pelvis": round(r_hp, 4),
             "crotch": round(r_cr, 4)
         },
-        "ansur_bayesian_fusion": ansur_prior is not None,
         "gatekeeper_status": "ALL_PASSED" if not warnings else "FLAGGED_OUTLIERS",
         "corrections_applied": warnings,
         "detailed_report": report,
         "body_composition": body_composition,
-        "isoline_rings": isoline_rings
+        "isoline_rings": isoline_rings,
+        "landmark_markers": landmark_markers
     }
 
     if return_report:
@@ -1091,73 +846,83 @@ def extract_body_measurements(
     return validated_measurements
 
 
-def process_video_measurements(video_path, estimator, max_frames=30, known_height_cm=None, weight_kg=None, clothing_type="casual"):
+def process_video_measurements(video_path, estimator, max_frames=30, known_height_cm=None, weight_kg=None, clothing_type="casual", session_id=None):
     """
-    Processes a video, extracts 3D mesh per frame, applies temporal median filtering,
-    and validates through the Biometric Gatekeeper with un-posed forward kinematics.
-    Returns (averaged_measurements, last_verts, last_val_report)
+    Extracts up to 8 keyframes from video, auto-detects best Side view via Sapiens 0.3B,
+    and runs extract_body_measurements with Dual-View pairing.
     """
+    import hashlib as _hs_v
+
+    ae = AnthropometricEngine.get_instance()
+
     cap = cv2.VideoCapture(video_path)
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    step = max(1, total_frames // 6)
-    frame_measurements = []
-    last_verts = None
-    last_val_report = {}
+    step = max(1, total_frames // 8)
+    raw_frames = []
     frame_idx = 0
     count = 0
 
-    print(f"Processing video with fast keyframe sampling (step={step}): {video_path}...")
-    while cap.isOpened() and count < 6:
+    print(f"Processing video keyframes (step={step}): {video_path}...")
+    while cap.isOpened() and count < 8:
         cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
         ret, frame = cap.read()
         if not ret:
             break
-        
         frame_resized = resize_input_fast(frame, max_dim=640)
-        rgb_frame = cv2.cvtColor(frame_resized, cv2.COLOR_BGR2RGB)
-        boxes = detect_human_bbox_yolo(frame_resized)
-        
-        with torch.inference_mode():
-            outputs = estimator.process_one_image(rgb_frame, bboxes=boxes)
-        
-        if len(outputs) > 0 and "pred_vertices" in outputs[0]:
-            verts = outputs[0]["pred_vertices"]
-            last_verts = verts
-            shape_params = outputs[0].get("shape_params")
-            mhr_model_params = outputs[0].get("mhr_model_params")
-            mhr_model = getattr(estimator, "mhr", None)
-            skeleton = outputs[0].get("pred_skeleton")
-            m, val_rep = extract_body_measurements(
-                verts,
-                known_height_cm=known_height_cm,
-                shape_params=shape_params,
-                mhr_model_params=mhr_model_params,
-                mhr_model=mhr_model,
-                weight_kg=weight_kg,
-                clothing_type=clothing_type,
-                skeleton=skeleton,
-                return_report=True
-            )
-            frame_measurements.append(m)
-            last_val_report = val_rep
-            print(f"  Keyframe {count+1}: Height={m['height']}cm, Waist={m['waist_circumference_cm']}cm")
-            
+        h_f = _hs_v.sha256(frame_resized.tobytes()[:65536]).hexdigest()[:16]
+        sap = ae.extract_sapiens_landmarks(frame_resized, cache_key=h_f)
+        raw_frames.append((frame_resized, h_f, sap))
         frame_idx += step
         count += 1
-    
     cap.release()
-    
-    if not frame_measurements:
+
+    if not raw_frames:
         print("No human detected in video.")
         return {}, None, {}
 
-    keys = frame_measurements[0].keys()
-    averaged = {}
-    for k in keys:
-        vals = [m[k] for m in frame_measurements]
-        averaged[k] = round(float(np.median(vals)), 1)
-        
-    return averaged, last_verts, last_val_report
+    # Pick side candidate across video frames
+    side_cands = [
+        f for f in raw_frames
+        if f[2] and float(f[2].get("arm_len_ratio", 0.0)) > 0.0
+        and (float(f[2].get("acr_span_ratio", 0.0)) / float(f[2]["arm_len_ratio"])) < 0.30
+    ]
+    best_side_img, best_side_hash = (side_cands[0][0], side_cands[0][1]) if side_cands else (None, None)
+
+    last_verts = None
+    last_val_report = {}
+    last_measurements = None
+    for idx, (frame_resized, h_f, sap) in enumerate(raw_frames):
+        rgb_frame = cv2.cvtColor(frame_resized, cv2.COLOR_BGR2RGB)
+        boxes = detect_human_bbox_yolo(frame_resized)
+        with torch.inference_mode():
+            outputs = estimator.process_one_image(rgb_frame, bboxes=boxes)
+        if len(outputs) > 0 and "pred_vertices" in outputs[0]:
+            verts = outputs[0]["pred_vertices"]
+            last_verts = verts
+            m, val_rep = extract_body_measurements(
+                verts,
+                known_height_cm=known_height_cm,
+                img_bgr=frame_resized,
+                side_img=best_side_img,
+                shape_params=outputs[0].get("shape_params"),
+                mhr_model_params=outputs[0].get("mhr_model_params"),
+                mhr_model=getattr(estimator, "mhr", None),
+                weight_kg=weight_kg,
+                clothing_type=clothing_type,
+                skeleton=outputs[0].get("pred_joint_coords") if outputs[0].get("pred_joint_coords") is not None else outputs[0].get("pred_keypoints_3d"),
+                img_hash=h_f,
+                side_hash=best_side_hash,
+                return_report=True,
+            )
+            last_measurements = m
+            last_val_report = val_rep
+            print(f"  Keyframe {idx+1}: Height={m['height']}cm, Waist={m['waist_circumference_cm']}cm")
+
+    if not last_measurements:
+        print("No human detected in video.")
+        return {}, None, {}
+
+    return last_measurements, last_verts, last_val_report
 
 
 if __name__ == "__main__":
@@ -1210,14 +975,15 @@ if __name__ == "__main__":
                     conf = float(ref_info.get("confidence") or 0.0)
                     print(f"  [Ref Object] Detected {ref_info.get('type')} with confidence {conf*100:.1f}%")
             
-            cam_int = AnthropometricEngine.estimate_optical_intrinsics(img_bgr)
+            from typing import Any, cast
+            cam_int = cast(Any, AnthropometricEngine.estimate_optical_intrinsics(img_bgr))
             outputs = estimator.process_one_image(img_rgb, bboxes=boxes, cam_int=cam_int)
             if len(outputs) > 0 and "pred_vertices" in outputs[0]:
                 verts = outputs[0]["pred_vertices"]
                 shape_params = outputs[0].get("shape_params")
                 mhr_model_params = outputs[0].get("mhr_model_params")
                 mhr_model = getattr(estimator, "mhr", None)
-                skeleton = outputs[0].get("pred_skeleton")
+                skeleton = outputs[0].get("pred_joint_coords") if outputs[0].get("pred_joint_coords") is not None else outputs[0].get("pred_keypoints_3d")
                 measurements, validation_report = extract_body_measurements(
                     verts,
                     known_height_cm=args.height,

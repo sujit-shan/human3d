@@ -10,7 +10,7 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
-  <link rel="stylesheet" href="/static/index.css?v=3">
+  <link rel="stylesheet" href="/static/index.css?v=4">
   <script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>
   <!-- Three.js & OrbitControls for Interactive 3D Model View (Rotate & Zoom) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -229,11 +229,129 @@
               <span>Auto-detect Reference Object (A4 Paper / ID Card) in photo</span>
             </label>
           </div>
+          <div class="calib-checkbox-row" style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
+            <label class="checkbox-label" for="useGeminiApiCheckbox">
+              <input type="checkbox" id="useGeminiApiCheckbox" checked>
+              <span>Include <strong>Gemini API</strong> column</span>
+            </label>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <div class="input-wrapper" style="margin-top: 2px;">
+                <i data-lucide="globe"></i>
+                <select id="apiProviderSelect" onchange="onApiProviderChange()">
+                  <option value="gemini" selected>Google Gemini API</option>
+                </select>
+              </div>
+              <div class="input-wrapper" style="margin-top: 2px;">
+                <i data-lucide="cpu"></i>
+                <select id="apiModelSelect">
+                  <option value="models/gemini-3-flash-preview" selected>gemini-3-flash-preview</option>
+                  <option value="models/gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                </select>
+              </div>
+            </div>
+            <div class="input-wrapper" style="margin-top: 2px;">
+              <i data-lucide="key-round"></i>
+              <input type="password" id="geminiApiKeyInput" placeholder="Optional Gemini key (uses server key if empty)">
+            </div>
+            <label class="checkbox-label" for="useOpenRouterApiCheckbox" style="margin-top: 4px;">
+              <input type="checkbox" id="useOpenRouterApiCheckbox" checked>
+              <span>Include separate <strong>OpenRouter (:free Vision)</strong> column</span>
+            </label>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <div class="input-wrapper" style="margin-top: 2px;">
+                <i data-lucide="cpu"></i>
+                <select id="openrouterModelSelect">
+                  <option value="meta/muse-ember-1.1:free" selected>muse-ember-1.1:free (fastest, ~7s)</option>
+                  <option value="nvidia/nemotron-3.5-super-vl:free">nemotron-3.5-super-vl:free</option>
+                  <option value="google/gemma-4-26b-a4b-it:free">gemma-4-26b-a4b-it:free</option>
+                  <option value="particle-ai/particle-1:free">particle-1:free</option>
+                </select>
+              </div>
+              <div class="input-wrapper" style="margin-top: 2px;">
+                <i data-lucide="key-round"></i>
+                <input type="password" id="openrouterApiKeyInput" placeholder="OpenRouter sk-or- key (optional)">
+              </div>
+            </div>
+            <label class="checkbox-label" for="useOmniApiCheckbox" style="margin-top: 4px;">
+              <input type="checkbox" id="useOmniApiCheckbox">
+              <span>Include separate <strong>Nemotron-3-Nano-Omni (:free)</strong> column</span>
+            </label>
+            <label class="checkbox-label" for="useGroqApiCheckbox" style="margin-top: 4px;">
+              <input type="checkbox" id="useGroqApiCheckbox" checked>
+              <span>Include separate <strong>Groq (Qwen 3.8 27B)</strong> column</span>
+            </label>
+            <div class="input-wrapper" style="margin-top: 2px;">
+              <i data-lucide="key-round"></i>
+              <input type="password" id="groqApiKeyInput" placeholder="Optional Groq gsk_ key (uses server GROQ_API_KEY if empty)">
+            </div>
+            <label class="checkbox-label" for="useOmniRouterApiCheckbox" style="margin-top: 4px;">
+              <input type="checkbox" id="useOmniRouterApiCheckbox">
+              <span>Include separate <strong>OmniRouter / OmniRoute</strong> column</span>
+            </label>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <div class="input-wrapper" style="margin-top: 2px;">
+                <i data-lucide="globe"></i>
+                <input type="text" id="omnirouterBaseUrlInput" list="omnirouterBaseUrls" value="http://localhost:20128/v1" placeholder="OmniRouter base URL">
+                <datalist id="omnirouterBaseUrls">
+                  <option value="http://localhost:20128/v1"></option>
+                  <option value="https://omnirouters.com/v1"></option>
+                </datalist>
+              </div>
+              <div class="input-wrapper" style="margin-top: 2px;">
+                <i data-lucide="cpu"></i>
+                <input type="text" id="omnirouterModelInput" value="auto/best-free" placeholder="Model ID (e.g. auto/best-free)">
+              </div>
+            </div>
+            <div class="input-wrapper" style="margin-top: 2px;">
+              <i data-lucide="key-round"></i>
+              <input type="password" id="omnirouterApiKeyInput" placeholder="Optional OmniRouter key (keyless on localhost:20128)">
+            </div>
+          </div>
+        </div>
+
+        <div id="readinessCard" style="margin: 10px 0 8px; padding: 10px 12px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px;">
+            <span style="font-size: 0.76rem; font-weight: 700; color: #e2e8f0; display: flex; align-items: center; gap: 6px;">
+              <i data-lucide="shield-check" style="width: 14px; height: 14px; color: #38bdf8;"></i> Input Readiness
+            </span>
+            <span id="readinessSummary" style="font-size: 0.72rem; font-weight: 600; color: #94a3b8;">0 / 4 inputs ready</span>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;">
+            <span id="pillFront" style="font-size: 0.7rem; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.3); color: #94a3b8;">Front Photo</span>
+            <span id="pillSide" style="font-size: 0.7rem; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.3); color: #94a3b8;">90&deg; Side Photo</span>
+            <span id="pillHeight" style="font-size: 0.7rem; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.3); color: #94a3b8;">Known Height</span>
+            <span id="pillWeight" style="font-size: 0.7rem; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.3); color: #94a3b8;">Body Weight</span>
+          </div>
+          <details style="font-size: 0.72rem; color: #94a3b8;">
+            <summary style="cursor: pointer; color: #38bdf8; font-weight: 600;">Guided Capture Checklist (for highest precision)</summary>
+            <ul style="margin: 6px 0 0 16px; padding: 0; line-height: 1.45; color: #cbd5e1;">
+              <li><strong>Pose:</strong> Stand upright in relaxed <strong>A-pose</strong> (arms ~15&ndash;20&deg; away from hips).</li>
+              <li><strong>Framing:</strong> Full head-to-shoe visible, phone held level at chest height (~2.5 m away).</li>
+              <li><strong>Dual-View &amp; Scale:</strong> Add a <strong>90&deg; side photo</strong> + <strong>Height + Weight</strong> in fitted wear.</li>
+            </ul>
+          </details>
         </div>
 
         <button class="btn-primary" id="btnAnalyze" onclick="runAnalysis()" disabled>
-          <i data-lucide="sparkles"></i> Run 3D Mesh & Measurement Engine
+          <i data-lucide="sparkles"></i> Run 3D Mesh &amp; Measurement Engine
         </button>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px;">
+          <button class="btn-secondary" id="btnAnalyzeGemini" onclick="runGeminiOnly()" disabled style="width: 100%; justify-content: center; border-color: rgba(168, 85, 247, 0.45); color: #e9d5ff; font-size: 0.74rem; padding: 9px 6px;">
+            <i data-lucide="zap"></i> Gemini 3 Flash
+          </button>
+          <button class="btn-secondary" id="btnAnalyzeOpenRouter" onclick="runOpenRouterOnly()" disabled style="width: 100%; justify-content: center; border-color: rgba(20, 184, 166, 0.5); color: #99f6e4; font-size: 0.74rem; padding: 9px 6px;">
+            <i data-lucide="sparkles"></i> OpenRouter (Muse)
+          </button>
+          <button class="btn-secondary" id="btnAnalyzeOmni" onclick="runOmniOnly()" disabled style="width: 100%; justify-content: center; border-color: rgba(234, 179, 8, 0.5); color: #fef08a; font-size: 0.74rem; padding: 9px 6px;">
+            <i data-lucide="eye"></i> Nemotron-Omni
+          </button>
+          <button class="btn-secondary" id="btnAnalyzeGroq" onclick="runGroqOnly()" disabled style="width: 100%; justify-content: center; border-color: rgba(249, 115, 22, 0.5); color: #fed7aa; font-size: 0.74rem; padding: 9px 6px;">
+            <i data-lucide="cpu"></i> Groq Qwen 3.8
+          </button>
+          <button class="btn-secondary" id="btnAnalyzeOmniRouter" onclick="runOmniRouterOnly()" disabled style="grid-column: span 2; width: 100%; justify-content: center; border-color: rgba(129, 140, 248, 0.5); color: #c7d2fe; font-size: 0.74rem; padding: 9px 6px;">
+            <i data-lucide="network"></i> OmniRouter Only
+          </button>
+        </div>
 
         <!-- Loader with 0-100% Percentage Progress Bar -->
         <div class="loader-overlay hidden" id="loader">
@@ -304,47 +422,6 @@
             </div>
           </div>
 
-          <!-- Clinical Body Composition & DEXA Card -->
-          <div class="body-comp-card hidden" id="bodyCompositionCard">
-            <div class="comp-header">
-              <div class="comp-title">
-                <i data-lucide="activity"></i>
-                <div>
-                  <h3>3D Segmental Body Composition</h3>
-                  <span class="dexa-tag"><i data-lucide="award"></i> InBody Dial / DEXA 98% Correlation</span>
-                </div>
-              </div>
-              <span class="manifold-badge"><i data-lucide="box"></i> 3D Tetrahedral Manifold</span>
-            </div>
-            <div class="comp-grid">
-              <div class="comp-item highlight">
-                <span class="comp-label">Body Fat %</span>
-                <span class="comp-val" id="compBodyFat">-- <small>%</small></span>
-                <span class="comp-sub" id="compFatCategory">Siri 3D Density</span>
-              </div>
-              <div class="comp-item">
-                <span class="comp-label">Lean Muscle Mass</span>
-                <span class="comp-val" id="compLeanMass">-- <small>kg</small></span>
-                <span class="comp-sub">Skeletal & Organ Mass</span>
-              </div>
-              <div class="comp-item">
-                <span class="comp-label">3D Mesh Volume</span>
-                <span class="comp-val" id="compMeshVol">-- <small>L</small></span>
-                <span class="comp-sub">Divergence Theorem</span>
-              </div>
-              <div class="comp-item">
-                <span class="comp-label">BMI</span>
-                <span class="comp-val" id="compBmi">--</span>
-                <span class="comp-sub" id="compBmiCategory">kg/m²</span>
-              </div>
-              <div class="comp-item">
-                <span class="comp-label">Weight</span>
-                <span class="comp-val" id="compWeight">-- <small>kg</small></span>
-                <span class="comp-sub">Hydrostatic Calibrated</span>
-              </div>
-            </div>
-          </div> <!-- End body-comp-card -->
-
           <!-- Dataset Ground Truth Verification & Accuracy Evaluation Card -->
           <div class="dataset-eval-card hidden" id="datasetEvalCard" style="margin-bottom: 20px; background: rgba(17, 24, 39, 0.85); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 16px; padding: 18px 22px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
@@ -357,26 +434,75 @@
                   <div style="font-size: 0.76rem; color: #94a3b8;" id="evalSubjectMeta">Empirical validation against Body Measurements Dataset (Units: Centimeters)</div>
                 </div>
               </div>
-              <div style="display: flex; gap: 10px; align-items: center;">
-                <div style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); padding: 6px 14px; border-radius: 12px; text-align: center;">
-                  <div style="font-size: 0.65rem; text-transform: uppercase; font-weight: 700; color: #34d399;">Mean Accuracy</div>
-                  <div id="evalOverallAccuracy" style="font-size: 1.25rem; font-weight: 800; font-family: monospace; color: #34d399;">--%</div>
+              <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <div style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); padding: 6px 12px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.62rem; text-transform: uppercase; font-weight: 700; color: #34d399;">SAM 3D Acc</div>
+                  <div id="evalOverallAccuracy" style="font-size: 1.15rem; font-weight: 800; font-family: monospace; color: #34d399;">--%</div>
                 </div>
-                <div style="background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); padding: 6px 14px; border-radius: 12px; text-align: center;">
-                  <div style="font-size: 0.65rem; text-transform: uppercase; font-weight: 700; color: #38bdf8;">Mean Error (MAE)</div>
-                  <div id="evalOverallMae" style="font-size: 1.25rem; font-weight: 800; font-family: monospace; color: #38bdf8;">-- cm</div>
+                <div style="background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); padding: 6px 12px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.62rem; text-transform: uppercase; font-weight: 700; color: #38bdf8;">SAM 3D MAE</div>
+                  <div id="evalOverallMae" style="font-size: 1.15rem; font-weight: 800; font-family: monospace; color: #38bdf8;">-- cm</div>
+                </div>
+                <div style="background: rgba(168, 85, 247, 0.12); border: 1px solid rgba(168, 85, 247, 0.38); padding: 6px 12px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.62rem; text-transform: uppercase; font-weight: 700; color: #c084fc;">Gemini Acc</div>
+                  <div id="evalGeminiAccuracy" style="font-size: 1.15rem; font-weight: 800; font-family: monospace; color: #c084fc;">--%</div>
+                </div>
+                <div style="background: rgba(244, 114, 182, 0.12); border: 1px solid rgba(244, 114, 182, 0.38); padding: 6px 12px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.62rem; text-transform: uppercase; font-weight: 700; color: #f472b6;">Gemini MAE</div>
+                  <div id="evalGeminiMae" style="font-size: 1.15rem; font-weight: 800; font-family: monospace; color: #f472b6;">-- cm</div>
+                </div>
+                <div style="background: rgba(20, 184, 166, 0.12); border: 1px solid rgba(20, 184, 166, 0.38); padding: 6px 10px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.60rem; text-transform: uppercase; font-weight: 700; color: #2dd4bf;">OR Acc</div>
+                  <div id="evalOpenRouterAccuracy" style="font-size: 1.05rem; font-weight: 800; font-family: monospace; color: #2dd4bf;">--%</div>
+                </div>
+                <div style="background: rgba(45, 212, 191, 0.12); border: 1px solid rgba(45, 212, 191, 0.38); padding: 6px 10px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.60rem; text-transform: uppercase; font-weight: 700; color: #5eead4;">OR MAE</div>
+                  <div id="evalOpenRouterMae" style="font-size: 1.05rem; font-weight: 800; font-family: monospace; color: #5eead4;">-- cm</div>
+                </div>
+                <div style="background: rgba(234, 179, 8, 0.12); border: 1px solid rgba(234, 179, 8, 0.38); padding: 6px 10px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.60rem; text-transform: uppercase; font-weight: 700; color: #facc15;">Omni Acc</div>
+                  <div id="evalOmniAccuracy" style="font-size: 1.05rem; font-weight: 800; font-family: monospace; color: #facc15;">--%</div>
+                </div>
+                <div style="background: rgba(250, 204, 21, 0.12); border: 1px solid rgba(250, 204, 21, 0.38); padding: 6px 10px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.60rem; text-transform: uppercase; font-weight: 700; color: #fde047;">Omni MAE</div>
+                  <div id="evalOmniMae" style="font-size: 1.05rem; font-weight: 800; font-family: monospace; color: #fde047;">-- cm</div>
+                </div>
+                <div style="background: rgba(249, 115, 22, 0.12); border: 1px solid rgba(249, 115, 22, 0.38); padding: 6px 12px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.62rem; text-transform: uppercase; font-weight: 700; color: #fb923c;">Groq Acc</div>
+                  <div id="evalGroqAccuracy" style="font-size: 1.15rem; font-weight: 800; font-family: monospace; color: #fb923c;">--%</div>
+                </div>
+                <div style="background: rgba(251, 146, 60, 0.12); border: 1px solid rgba(251, 146, 60, 0.38); padding: 6px 12px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.62rem; text-transform: uppercase; font-weight: 700; color: #fdba74;">Groq MAE</div>
+                  <div id="evalGroqMae" style="font-size: 1.15rem; font-weight: 800; font-family: monospace; color: #fdba74;">-- cm</div>
+                </div>
+                <div style="background: rgba(129, 140, 248, 0.12); border: 1px solid rgba(129, 140, 248, 0.38); padding: 6px 10px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.60rem; text-transform: uppercase; font-weight: 700; color: #818cf8;">OmniR Acc</div>
+                  <div id="evalOmniRouterAccuracy" style="font-size: 1.05rem; font-weight: 800; font-family: monospace; color: #818cf8;">--%</div>
+                </div>
+                <div style="background: rgba(165, 180, 252, 0.12); border: 1px solid rgba(165, 180, 252, 0.38); padding: 6px 10px; border-radius: 12px; text-align: center;">
+                  <div style="font-size: 0.60rem; text-transform: uppercase; font-weight: 700; color: #a5b4fc;">OmniR MAE</div>
+                  <div id="evalOmniRouterMae" style="font-size: 1.05rem; font-weight: 800; font-family: monospace; color: #a5b4fc;">-- cm</div>
                 </div>
               </div>
             </div>
-            <div style="overflow-x: auto; max-height: 240px; overflow-y: auto;">
-              <table style="width: 100%; border-collapse: collapse; font-size: 0.82rem; text-align: left;">
+            <div style="overflow-x: auto;">
+              <table style="width: 100%; border-collapse: collapse; font-size: 0.78rem; text-align: left; white-space: nowrap;">
                 <thead>
-                  <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.1); color: #94a3b8; font-size: 0.72rem; text-transform: uppercase;">
-                    <th style="padding: 8px 10px;">Measurement Dimension</th>
-                    <th style="padding: 8px 10px;">Dataset Ground Truth</th>
-                    <th style="padding: 8px 10px;">AI Model Prediction</th>
-                    <th style="padding: 8px 10px;">Delta (Error)</th>
-                    <th style="padding: 8px 10px; text-align: right;">Accuracy</th>
+                  <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.1); color: #94a3b8; font-size: 0.68rem; text-transform: uppercase;">
+                    <th style="padding: 7px 6px;">Dimension</th>
+                    <th style="padding: 7px 6px;">Ground Truth</th>
+                    <th style="padding: 7px 6px;">SAM 3D</th>
+                    <th style="padding: 7px 6px; color: #c084fc;" id="evalApiColHeader">Gemini 3 Flash</th>
+                    <th style="padding: 7px 6px; color: #2dd4bf;" id="evalOpenRouterColHeader">OR: muse-ember-1.1</th>
+                    <th style="padding: 7px 6px; color: #facc15;" id="evalOmniColHeader">Nemotron-Omni</th>
+                    <th style="padding: 7px 6px; color: #fb923c;">Groq (Qwen 3.8)</th>
+                    <th style="padding: 7px 6px; color: #818cf8;" id="evalOmniRouterColHeader">OmniRouter</th>
+                    <th style="padding: 7px 6px;">SAM Δ/Acc</th>
+                    <th style="padding: 7px 6px; color: #c084fc;">Gemini Δ/Acc</th>
+                    <th style="padding: 7px 6px; color: #2dd4bf;">OR Δ/Acc</th>
+                    <th style="padding: 7px 6px; color: #facc15;">Omni Δ/Acc</th>
+                    <th style="padding: 7px 6px; color: #fb923c;">Groq Δ/Acc</th>
+                    <th style="padding: 7px 6px; text-align: right; color: #818cf8;">OmniR Δ/Acc</th>
                   </tr>
                 </thead>
                 <tbody id="evalTableBody">
@@ -607,7 +733,7 @@
     </div>
   </main>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=17"></script>
   <script>lucide.createIcons();</script>
 </body>
 </html>
